@@ -1,59 +1,76 @@
-# Rover enclosure (first sketch)
+# Rover enclosure (sketch, rev 2)
 
-A box for the line marker that holds the GNSS receiver and the ESP32-S3, with the antenna sitting on the lid.
+A splash-proof, battery-powered box for the line marker. It holds the GNSS receiver, the ESP32-S3 Bluetooth bridge, an 18650 battery and a USB-C charge board. The antenna sits on the lid.
 
 ![Assembly](images/assembly.png)
 
-**Status: sketch.** The board and antenna sizes are placeholders. Measure the real parts when they arrive, update the values marked `MEASURE` in [rover_enclosure.scad](rover_enclosure.scad), then print.
+**Status: sketch.** Part sizes are placeholders. Measure the real parts when they arrive, update the values marked `MEASURE` in [rover_enclosure.scad](rover_enclosure.scad), then print. The file checks that everything fits and stops with a message if it does not.
 
 ## Features
 
-- **Antenna on top, centred.** A shallow recess locates the antenna puck. Mount the box so the antenna sits directly above the paint nozzle.
-- **Fits any line marker.** Two hose clip (jubilee clip) channels run through the base, and a V-groove underneath centres the box on a round tube. Works on tubes from about 20 to 50 mm.
-- **Rain lip** on the lid drops inside the walls. A drain hole in one corner lets out any water that gets in.
-- **M3 screws into heat-set inserts** at the four corners.
-- **USB-C opening** in the end wall for the power bank cable.
-- Current size: about 71 x 82 x 44 mm, plus the antenna.
+- **Splash-proof** (rain, wet grass, hose spray; not for dunking):
+  - lid seals on a 2 mm silicone cord, or a printed TPU gasket, in a groove round the rim
+  - rain lip on the lid drops inside the walls
+  - sealing washers under the lid screws
+  - USB-C charge port closed with a printed TPU plug
+  - waterproof push switch for on / off
+  - antenna connects through an SMA bulkhead, so there is no open cable hole
+- **Battery powered:** one 18650 cell. The receiver and ESP32 together draw roughly 1 W, so a 3000 mAh cell should run about 10 hours (estimate, to be measured). Charge with any USB-C phone charger.
+- **Antenna on top, centred.** A shallow recess locates the antenna. Mount the box so the antenna sits directly above the paint nozzle.
+- **Fits any line marker.** Two hose clip (jubilee clip) channels run through the base, and a V-groove underneath centres it on a round tube (about 20 to 50 mm).
+- Size: about 116 x 108 x 44 mm, plus the antenna.
 
-| Inside | Underside | Lid (print orientation) |
-|---|---|---|
-| ![Inside](images/body-inside.png) | ![Underside](images/body-underside.png) | ![Lid](images/lid-underside.png) |
+| Inside | Charge port and switch end | Underside | Lid (print orientation) |
+|---|---|---|---|
+| ![Inside](images/body-inside.png) | ![End](images/body-end.png) | ![Underside](images/body-underside.png) | ![Lid](images/lid-underside.png) |
 
 ## Make the STL files
 
 Needs [OpenSCAD](https://openscad.org/) 2021.01 or later.
 
 ```
-openscad -D 'part="body"' -o rover_body.stl rover_enclosure.scad
-openscad -D 'part="lid"'  -o rover_lid.stl  rover_enclosure.scad
+openscad -D 'part="body"'      -o rover_body.stl      rover_enclosure.scad
+openscad -D 'part="lid"'       -o rover_lid.stl       rover_enclosure.scad
+openscad -D 'part="gasket"'    -o rover_gasket.stl    rover_enclosure.scad
+openscad -D 'part="port_plug"' -o rover_port_plug.stl rover_enclosure.scad
 ```
 
-`part="assembly"` shows everything together with rough stand-ins for the boards and antenna. It is for checking fit only, not for printing.
+`part="assembly"` shows everything together with stand-ins for the parts inside. It is for checking fit only.
 
 ## Printing
 
-- **PETG or ASA.** PLA softens in summer sun.
-- Body: open side up. Lid: already flipped top side down in the `lid` part.
-- 3 walls, 20-25% infill is plenty.
-- No supports needed except possibly the USB opening and clip channels (short bridges).
+- **Body and lid: PETG or ASA.** PLA softens in summer sun.
+- **Gasket and port plug: TPU.**
+- Body open side up. The lid part is already flipped top side down.
+- For a watertight print use at least 4 walls (perimeters) and 4 top and bottom layers. PETG bonds its layers better than most.
+- No supports needed, apart from possibly the short bridges over the ports and clip channels.
 
-## Hardware
+## Hardware (not yet priced)
 
+- 1x 18650 cell (a protected cell with a known brand)
+- 1x single 18650 holder
+- 1x USB-C 18650 charge and 5 V boost board
+- 1x 12 mm waterproof latching push switch
+- 1x SMA female bulkhead with O-ring, plus a short pigtail to suit the GNSS board's antenna connector
+- About 40 cm of 2 mm silicone cord (or print the TPU gasket)
 - 4x M3 heat-set inserts (4.2 mm hole, 6 mm deep)
-- 4x M3 x 10 mm screws (cap or button head)
-- 8x M2.5 self-tapping screws for the board standoffs
+- 4x M3 x 10 mm screws and 4x M3 bonded sealing washers
+- M2.5 self-tapping screws for the board standoffs
 - 2x hose clips sized for the line marker tube
-- Optional: a cable gland or a blob of sealant where the antenna cable goes through the lid
+- Optional: a small silica gel sachet inside to soak up condensation
 
 ## To measure before printing
 
-1. GNSS board: length, width, tallest component, and mounting hole positions.
-2. ESP32-S3 board: the same, plus where its USB-C port is.
-3. Antenna: base diameter, and the size of the plug on its cable (the cable hole must pass it).
-4. Line marker: tube diameter where the box will sit, and the distance from there to the paint nozzle.
+1. GNSS board: length, width, tallest part, mounting hole positions, antenna connector type.
+2. ESP32-S3 board: the same.
+3. Charge board: size, mounting holes, and height of the USB-C port above the board.
+4. Battery holder: length, width, height.
+5. Antenna: base diameter, and its connector.
+6. Line marker: tube diameter where the box will sit, and the distance from there to the paint nozzle.
 
 ## Known gaps
 
-- Board hole positions are guessed at 3.5 mm in from each corner.
+- Board mounting holes are guessed at 3.5 mm in from each corner.
 - No phone holder yet (separate part).
-- Patch antennas work better with a metal ground plate under them. If the antenna used needs one, the lid recess can be enlarged to take a thin steel or aluminium disc.
+- No breather vent. If condensation turns out to be a problem, add a small vent plug.
+- Patch antennas work better with a metal ground plate underneath. If the antenna used needs one, the lid recess can be enlarged to take a thin steel or aluminium disc.
