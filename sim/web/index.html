@@ -109,7 +109,7 @@ function handleLine(line) {
   if (kind === "GGA") {
     count++;
     const q = parseInt(f[6] || "0", 10);
-    pos = q ? {lat: ll(f[2], f[3]), lon: ll(f[4], f[5]), q} : {q};
+    pos = q ? {lat: ll(f[2], f[3]), lon: ll(f[4], f[5]), alt: parseFloat(f[9]) || 0, q} : {q};
     lastGga = Date.now();
     $("fix").textContent = FIX_TEXT[q] || ("Quality " + q);
     $("fix").className = "fix q" + q;
@@ -153,9 +153,13 @@ function handleStatus(dv) {
 }
 
 /* ---- local metres from lat/lon, for guidance ---- */
+/* WGS84 radii of curvature at the first point, the same maths as sim/pmsim/geo.py.
+   A round-earth radius would be 0.3% out at UK latitudes: 6 cm on a 20 m line. */
 function toLocal(o, p) {
-  const R = 6371008.8, k = Math.PI / 180;
-  return [(p.lon - o.lon) * k * R * Math.cos(o.lat * k), (p.lat - o.lat) * k * R];
+  const a = 6378137, e2 = 0.00669437999014, k = Math.PI / 180, alt = o.alt || 0;
+  const sin = Math.sin(o.lat * k), w = Math.sqrt(1 - e2 * sin * sin);
+  const rNorth = a * (1 - e2) / (w * w * w), rEast = a / w;
+  return [(p.lon - o.lon) * k * (rEast + alt) * Math.cos(o.lat * k), (p.lat - o.lat) * k * (rNorth + alt)];
 }
 let A = null, B = null;
 const fixed = () => pos && pos.q === 4 && pos.lat != null;
