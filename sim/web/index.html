@@ -148,7 +148,7 @@ $("btB").onclick = () => { if (pos && pos.lat != null && A) { B = {...pos}; guid
 function guide() {
   if (!A) { $("steer").textContent = "-"; $("along").textContent = ""; return; }
   if (!B) { $("steer").textContent = "A set"; $("along").textContent = "Now walk to the end peg and set B."; return; }
-  if (!pos || pos.lat == null) return;
+  if (!pos || pos.lat == null) { $("steer").textContent = "No position"; $("along").textContent = ""; return; }
   const b = toLocal(A, B), p = toLocal(A, pos), len = Math.hypot(b[0], b[1]);
   if (len < 0.5) { $("steer").textContent = "A and B too close"; return; }
   const ux = b[0] / len, uy = b[1] / len;

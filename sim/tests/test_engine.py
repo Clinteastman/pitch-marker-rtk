@@ -90,3 +90,15 @@ def test_status_reports_corrections(tmp_path):
     assert abs(status.corr_age - 0.5) < 1e-9
     r.close()
     assert log.read_bytes() == data
+
+
+def test_realistic_mode_ignores_empty_and_corrupt_writes():
+    r = Rover(paths.line(), origin=O, mode="realistic", seed=8)
+    bad = bytearray(rtcm.frame(1077, bytes(100)))
+    bad[20] ^= 0xFF
+    for s in range(12):
+        r.receive_rtcm(b"", now=200.0 + s)
+        r.receive_rtcm(bytes(bad), now=200.0 + s)
+    assert r.quality_at(0, 212.0) == nmea.GPS
+    assert r.corr_age(212.0) is None
+    assert r.parser.frames == 0 and r.parser.bytes == 12 * len(bad)

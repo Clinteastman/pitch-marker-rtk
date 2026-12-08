@@ -52,8 +52,8 @@ class Rover:
         self.rng = random.Random(seed)
         self.drift = [Drift(self.rng) for _ in range(3)]
         self.parser = rtcm.Parser()
-        self.rtcm_first = None     # monotonic time corrections started flowing
-        self.rtcm_last = None      # monotonic time of the last RTCM bytes
+        self.rtcm_first = None     # monotonic time valid frames started flowing
+        self.rtcm_last = None      # monotonic time of the last valid RTCM frame
         self.rtcm_log = None
         if rtcm_log:
             FsPath(rtcm_log).parent.mkdir(parents=True, exist_ok=True)
@@ -65,14 +65,18 @@ class Rover:
     # ---- corrections in ----
 
     def receive_rtcm(self, data, now=None):
+        """Take corrections bytes. Only whole frames with a good CRC count as corrections
+        arriving: empty or corrupt writes add to the byte count but never give a fix."""
         now = time.monotonic() if now is None else now
-        if self.rtcm_last is None or now - self.rtcm_last > 10:
-            self.rtcm_first = now
-        self.rtcm_last = now
         if self.rtcm_log:
             self.rtcm_log.write(data)
             self.rtcm_log.flush()
-        return self.parser.feed(data)
+        frames = self.parser.feed(data)
+        if frames:
+            if self.rtcm_last is None or now - self.rtcm_last > 10:
+                self.rtcm_first = now
+            self.rtcm_last = now
+        return frames
 
     def corr_age(self, now):
         return None if self.rtcm_last is None else now - self.rtcm_last
