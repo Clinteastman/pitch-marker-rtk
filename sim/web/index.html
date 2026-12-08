@@ -133,6 +133,7 @@ setInterval(() => { $("rate").textContent = count + (bad ? " (" + bad + " bad)" 
 /* never leave an old position on screen: it would look valid and drive marking */
 function lost(why) {
   pos = null; course = null;
+  queue.length = 0;   // old corrections are useless to a rover that comes back later
   $("fix").textContent = why; $("fix").className = "fix q0";
   $("lat").textContent = $("lon").textContent = $("sats").textContent = $("acc").textContent = "-";
   guide();
@@ -234,11 +235,14 @@ $("btCorr").onclick = () => {
   corrWs.onopen = () => { $("btCorr").textContent = "Stop corrections"; };
   corrWs.onmessage = e => {
     const data = new Uint8Array(e.data), size = mtu - 3;
+    if (!writeRtcm) { queue.length = 0; return; }   // no rover: drop, never save up a backlog
+    // if the link is falling behind, old corrections are worse than none: keep only the newest
+    const queued = queue.reduce((n, c) => n + c.byteLength, 0);
+    if (queued > 4096) queue.length = 0;
     for (let i = 0; i < data.length; i += size) queue.push(data.slice(i, i + size));
-    if (queue.length > 2000) queue.splice(0, queue.length - 2000);  // never build a long lag
     pump();
   };
-  corrWs.onclose = e => { corrWs = null; $("btCorr").textContent = "Start corrections"; $("corr").textContent = "Off. " + (e.reason || ""); };
+  corrWs.onclose = e => { corrWs = null; queue.length = 0; $("btCorr").textContent = "Start corrections"; $("corr").textContent = "Off. " + (e.reason || ""); };
 };
 setInterval(() => {
   if (!corrWs) return;
