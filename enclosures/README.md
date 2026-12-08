@@ -1,10 +1,10 @@
 # Enclosures and mounts
 
-3D-printable parts. Nothing here yet.
+3D-printable parts.
 
 Planned:
 
-- Rover box, with the antenna mount directly above the paint nozzle
+- Rover box, with the antenna mount directly above the paint nozzle (first sketch in [rover/](rover/))
 - Clamp for the line marker's handle or frame
 - Phone holder
 - Base station antenna bracket and indoor box for the Pi
