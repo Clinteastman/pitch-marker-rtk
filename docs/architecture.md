@@ -15,6 +15,7 @@
 - A server that relays corrections from the base to anyone who connects.
 - RTK2go is free. Publishing the base there also helps other people in the area.
 - A self-hosted caster is an option later if RTK2go is unreliable.
+- Live check, 8 December 2026 (`python -m pmsim ntrip`, 90 s on mountpoint `Dclt`, Kidderminster, the nearest RTK2go base found, about 32 km from the club): caster replied `ICY 200 OK`, 1,385 bytes/s (11 kbit/s), 748 frames, no CRC errors. Messages: MSM7 for GPS, GLONASS, Galileo and BeiDou (1077, 1087, 1097, 1127) and legacy 1004/1012, all every 1 s; base position 1005, antenna 1008 and receiver names 1033 every 10 s; ephemeris 1019, 1020, 1042, 1046 every 1 to 3 s; GLONASS biases 1230 every 30 s. That is everything an LG290P rover needs, but 32 km is beyond the 10 to 20 km where RTK fixes are reliable, which is why the plan has its own base.
 
 ### Rover (on the line marker)
 

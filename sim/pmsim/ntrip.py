@@ -8,10 +8,12 @@ never from the command line history or the repo.
 import asyncio
 import base64
 import math
+import logging
 import os
 from pathlib import Path
 
 USER_AGENT = "NTRIP pitch-marker-rtk-sim/0.1"
+log = logging.getLogger("pmsim")
 ENV_FILE = Path(__file__).resolve().parents[1] / "ntrip.env"
 
 
@@ -61,7 +63,7 @@ async def stream(host, port, mount, user, password, timeout=15.0):
         writer.write(request_bytes(host, mount, user, password))
         await writer.drain()
         first = await asyncio.wait_for(reader.readline(), timeout)
-        check_reply(first)
+        log.info("caster replied: %s", check_reply(first))
         if first.startswith(b"HTTP"):  # skip headers until the blank line
             while (await asyncio.wait_for(reader.readline(), timeout)).strip():
                 pass
