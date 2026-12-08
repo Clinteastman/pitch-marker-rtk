@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PitchRTK rover test</title>
+<style>
+  :root{--bg:#f4f6f2;--card:#fff;--ink:#14210f;--mute:#566150;--line:#d5dccf;--accent:#155f2c}
+  @media (prefers-color-scheme:dark){:root{--bg:#0f150d;--card:#1a2217;--ink:#eef3ea;--mute:#a8b4a1;--line:#2f3a2a;--accent:#7bd88f}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,Roboto,sans-serif}
+  main{max-width:560px;margin:0 auto;padding:12px 16px 40px}
+  h1{font-size:20px;margin:4px 0 10px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
+  button{font:inherit;min-height:44px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:6px 12px;font-weight:600;margin:2px}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  input{font:inherit;padding:6px;border:1px solid var(--line);border-radius:8px;width:100%;background:var(--card);color:var(--ink)}
+  .fix{font-size:28px;font-weight:800;padding:8px 12px;border-radius:10px;text-align:center}
+  .q0{background:#555;color:#fff}.q1,.q2{background:#b3261e;color:#fff}.q5{background:#e0a100;color:#000}.q4{background:#1d8a3a;color:#fff}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+  .grid div span{color:var(--mute);font-size:13px;display:block}
+  .steer{font-size:40px;font-weight:800;text-align:center}
+  pre{font-size:11px;white-space:pre-wrap;word-break:break-all;max-height:160px;overflow:auto;margin:0}
+  .mute{color:var(--mute);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>PitchRTK rover test</h1>
+<p class="mute">Reference client for <code>docs/ble-protocol.md</code>. Works with the simulator now and the real rover later.</p>
+
+<section class="card">
+  <button id="btBle" class="primary">Connect Bluetooth</button>
+  <button id="btWs">Connect WebSocket</button>
+  <input id="wsUrl" aria-label="WebSocket address">
+  <p class="mute" id="link">Not connected.</p>
+</section>
+
+<section class="card">
+  <div class="fix q0" id="fix">No position</div>
+  <div class="grid" style="margin-top:8px">
+    <div><span>Latitude</span><b id="lat">-</b></div>
+    <div><span>Longitude</span><b id="lon">-</b></div>
+    <div><span>Satellites</span><b id="sats">-</b></div>
+    <div><span>Accuracy (GST)</span><b id="acc">-</b></div>
+    <div><span>Updates per second</span><b id="rate">-</b></div>
+    <div><span>Correction age</span><b id="age">-</b></div>
+    <div><span>Rover got RTCM</span><b id="rbytes">-</b></div>
+    <div><span>MTU (write size)</span><b id="mtu">-</b></div>
+  </div>
+</section>
+
+<section class="card">
+  <b>Corrections</b>
+  <p class="mute">Gets RTCM from the simulator's <code>/corrections</code> feed (fake, or relayed from RTK2go) and forwards it to the rover in MTU-sized writes, as the real app will.</p>
+  <button id="btCorr">Start corrections</button>
+  <p class="mute" id="corr">Off.</p>
+</section>
+
+<section class="card">
+  <b>Straight line guidance</b>
+  <p class="mute">Stand on the start peg, press A. Walk to the end peg, press B. Then it shows how far you are off the line A to B.</p>
+  <button id="btA">Set A here</button><button id="btB">Set B here</button>
+  <div class="steer" id="steer">-</div>
+  <p class="mute" id="along"></p>
+</section>
+
+<section class="card"><b>Last sentences</b><pre id="raw"></pre></section>
+</main>
+<script>
+"use strict";
+const SERVICE = "7aa4c24e-0000-468a-ae24-e8dd6aa3ac72";
+const NMEA_CH = "7aa4c24e-0001-468a-ae24-e8dd6aa3ac72";
+const RTCM_CH = "7aa4c24e-0002-468a-ae24-e8dd6aa3ac72";
+const STATUS_CH = "7aa4c24e-0003-468a-ae24-e8dd6aa3ac72";
+const FIX_TEXT = {0:"No position",1:"GPS only",2:"DGPS",4:"RTK FIXED",5:"RTK float"};
+const $ = id => document.getElementById(id);
+const wsDefault = (location.protocol === "https:" ? "wss://" : "ws://") + (location.host || "localhost:8765") + "/rover";
+$("wsUrl").value = wsDefault;
+
+/* ---- NMEA parsing: join chunks, split on newline, check checksum ---- */
+let buf = "";
+function feedText(text) {
+  buf += text;
+  const parts = buf.split("\n");
+  buf = parts.pop();
+  for (const line of parts) handleLine(line.trim());
+}
+function checksumOk(line) {
+  const star = line.lastIndexOf("*");
+  if (line[0] !== "$" || star < 0) return false;
+  let x = 0;
+  for (let i = 1; i < star; i++) x ^= line.charCodeAt(i);
+  return x.toString(16).toUpperCase().padStart(2, "0") === line.slice(star + 1).toUpperCase();
+}
+function ll(v, h) {
+  if (!v) return null;
+  const dot = v.indexOf("."), deg = parseInt(v.slice(0, dot - 2), 10), min = parseFloat(v.slice(dot - 2));
+  const d = deg + min / 60;
+  return h === "S" || h === "W" ? -d : d;
+}
+let bad = 0, count = 0, rawLines = [], pos = null;
+function handleLine(line) {
+  if (!line) return;
+  if (!checksumOk(line)) { bad++; return; }
+  rawLines.push(line); if (rawLines.length > 9) rawLines.shift();
+  const f = line.slice(1, line.lastIndexOf("*")).split(",");
+  const kind = f[0].slice(-3);
+  if (kind === "GGA") {
+    count++;
+    const q = parseInt(f[6] || "0", 10);
+    pos = q ? {lat: ll(f[2], f[3]), lon: ll(f[4], f[5]), q} : {q};
+    $("fix").textContent = FIX_TEXT[q] || ("Quality " + q);
+    $("fix").className = "fix q" + q;
+    $("lat").textContent = pos.lat != null ? pos.lat.toFixed(8) : "-";
+    $("lon").textContent = pos.lon != null ? pos.lon.toFixed(8) : "-";
+    $("sats").textContent = f[7] || "-";
+    guide();
+  } else if (kind === "GST") {
+    const a = Math.max(parseFloat(f[6]), parseFloat(f[7]));
+    $("acc").textContent = isFinite(a) ? (a < 1 ? (a * 100).toFixed(1) + " cm" : a.toFixed(1) + " m") : "-";
+  }
+}
+setInterval(() => { $("rate").textContent = count + (bad ? " (" + bad + " bad)" : ""); count = 0;
+  $("raw").textContent = rawLines.join("\n"); }, 1000);
+
+/* ---- Status record: 14 bytes little-endian ---- */
+let mtu = 23;   // safe default until Status says otherwise
+let lastStatusAt = 0;
+function handleStatus(dv) {
+  if (dv.byteLength < 14) return;
+  lastStatusAt = Date.now();
+  const age = dv.getUint16(4, true), m = dv.getUint16(10, true);
+  mtu = m === 0 ? 4096 : m;
+  $("age").textContent = age === 0xFFFF ? "none" : (age / 10).toFixed(1) + " s";
+  $("rbytes").textContent = dv.getUint32(6, true).toLocaleString() + " bytes";
+  $("mtu").textContent = m === 0 ? "no limit" : m + " (writes of " + (m - 3) + ")";
+}
+
+/* ---- local metres from lat/lon, for guidance ---- */
+function toLocal(o, p) {
+  const R = 6371008.8, k = Math.PI / 180;
+  return [(p.lon - o.lon) * k * R * Math.cos(o.lat * k), (p.lat - o.lat) * k * R];
+}
+let A = null, B = null;
+$("btA").onclick = () => { if (pos && pos.lat != null) { A = {...pos}; B = null; guide(); } };
+$("btB").onclick = () => { if (pos && pos.lat != null && A) { B = {...pos}; guide(); } };
+function guide() {
+  if (!A) { $("steer").textContent = "-"; $("along").textContent = ""; return; }
+  if (!B) { $("steer").textContent = "A set"; $("along").textContent = "Now walk to the end peg and set B."; return; }
+  if (!pos || pos.lat == null) return;
+  const b = toLocal(A, B), p = toLocal(A, pos), len = Math.hypot(b[0], b[1]);
+  if (len < 0.5) { $("steer").textContent = "A and B too close"; return; }
+  const ux = b[0] / len, uy = b[1] / len;
+  const along = p[0] * ux + p[1] * uy, off = p[0] * uy - p[1] * ux;  // + = right of the line
+  const cm = Math.round(Math.abs(off) * 100);
+  $("steer").textContent = pos.q !== 4 ? "Wait for fix" : cm <= 2 ? "On line" : (off > 0 ? "Steer left " : "Steer right ") + cm + " cm";
+  $("along").textContent = along.toFixed(2) + " m along, " + len.toFixed(2) + " m line";
+}
+
+/* ---- transports: both give onText, onStatus and a write(bytes) ---- */
+let writeRtcm = null;
+function linkText(t) { $("link").textContent = t; }
+
+$("btWs").onclick = () => {
+  const ws = new WebSocket($("wsUrl").value);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { linkText("WebSocket connected."); writeRtcm = async b => ws.send(b); };
+  ws.onmessage = e => typeof e.data === "string" ? feedText(e.data) : handleStatus(new DataView(e.data));
+  ws.onclose = () => { linkText("WebSocket closed."); writeRtcm = null; };
+  ws.onerror = () => linkText("WebSocket error. Is the simulator running?");
+};
+
+$("btBle").onclick = async () => {
+  if (!navigator.bluetooth) { linkText("No Web Bluetooth here. Use Chrome on Android or a PC, over https or localhost."); return; }
+  try {
+    const dev = await navigator.bluetooth.requestDevice({filters: [{services: [SERVICE]}]});
+    dev.addEventListener("gattserverdisconnected", () => { linkText("Bluetooth disconnected."); writeRtcm = null; });
+    const gatt = await dev.gatt.connect();
+    const svc = await gatt.getPrimaryService(SERVICE);
+    const nm = await svc.getCharacteristic(NMEA_CH), st = await svc.getCharacteristic(STATUS_CH), rt = await svc.getCharacteristic(RTCM_CH);
+    const dec = new TextDecoder();
+    nm.addEventListener("characteristicvaluechanged", e => feedText(dec.decode(e.target.value)));
+    st.addEventListener("characteristicvaluechanged", e => handleStatus(e.target.value));
+    await nm.startNotifications();
+    await st.startNotifications();
+    handleStatus(await st.readValue());
+    writeRtcm = b => rt.writeValueWithoutResponse(b);
+    linkText("Bluetooth connected to " + (dev.name || "rover") + ".");
+  } catch (e) { linkText("Bluetooth: " + e.message); }
+};
+
+/* ---- corrections: fetch from the feed, forward in MTU-3 chunks, one write at a time ---- */
+let corrWs = null, queue = [], sending = false, sent = 0, sentAt = Date.now();
+async function pump() {
+  if (sending) return;
+  sending = true;
+  try {
+    while (queue.length && writeRtcm) {
+      const chunk = queue.shift();
+      await writeRtcm(chunk);   // wait, or Chrome says "GATT operation already in progress"
+      sent += chunk.byteLength;
+    }
+  } catch (e) { $("corr").textContent = "Write failed: " + e.message; }
+  sending = false;
+}
+$("btCorr").onclick = () => {
+  if (corrWs) { corrWs.close(); return; }
+  const url = $("wsUrl").value.replace(/\/rover$/, "/corrections");
+  corrWs = new WebSocket(url);
+  corrWs.binaryType = "arraybuffer";
+  corrWs.onopen = () => { $("btCorr").textContent = "Stop corrections"; };
+  corrWs.onmessage = e => {
+    const data = new Uint8Array(e.data), size = mtu - 3;
+    for (let i = 0; i < data.length; i += size) queue.push(data.slice(i, i + size));
+    if (queue.length > 2000) queue.splice(0, queue.length - 2000);  // never build a long lag
+    pump();
+  };
+  corrWs.onclose = e => { corrWs = null; $("btCorr").textContent = "Start corrections"; $("corr").textContent = "Off. " + (e.reason || ""); };
+};
+setInterval(() => {
+  if (!corrWs) return;
+  const s = (Date.now() - sentAt) / 1000;
+  $("corr").textContent = "Forwarding " + Math.round(sent / s) + " bytes/s in writes of " + (mtu - 3) + " bytes. Queue " + queue.length + ".";
+  sent = 0; sentAt = Date.now();
+}, 2000);
+</script>
+</body>
+</html>

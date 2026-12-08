@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Can this page reach the caster?</title>
+<style>
+  body{font:16px/1.4 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:12px 16px}
+  li{margin:8px 0} code{font-size:13px} .ok{color:#1d8a3a} .no{color:#b3261e}
+</style>
+</head>
+<body>
+<h1>Can this page reach the caster?</h1>
+<p>Tries to talk to an NTRIP caster straight from the browser, the way Ian's app would have to. Open it from an
+<b>https</b> address to test the real case. Each test sends at most one request.</p>
+<p>Caster: <input id="url" value="http://rtk2go.com:2101/" size="30"></p>
+<p><button id="go">Run the tests</button></p>
+<p>Do not click it over and over: RTK2go bans addresses that send it requests it does not like.</p>
+<ol id="out"></ol>
+<script>
+"use strict";
+const out = document.getElementById("out");
+function report(name, ok, detail) {
+  const li = document.createElement("li");
+  const label = ok === null ? "INFO" : ok ? "WORKS" : "BLOCKED";
+  li.innerHTML = `<b class="${ok === null ? "" : ok ? "ok" : "no"}">${label}</b> ${name}<br><code></code>`;
+  li.querySelector("code").textContent = detail;
+  out.appendChild(li);
+}
+async function fetchTest(name, url, opts) {
+  try {
+    const r = await fetch(url, opts);
+    if (r.type === "opaque") return report(name, false, "request went out but the page may not read the reply (opaque response)");
+    const text = await r.text();
+    report(name, true, `HTTP ${r.status}, ${text.length} characters: ${text.slice(0, 80)}`);
+  } catch (e) {
+    report(name, false, `${e.name}: ${e.message}`);
+  }
+}
+function wsTest(name, url) {
+  return new Promise(done => {
+    let ws;
+    try { ws = new WebSocket(url); } catch (e) { report(name, false, `${e.name}: ${e.message}`); return done(); }
+    const t = setTimeout(() => { report(name, false, "no answer in 8 s"); ws.close(); done(); }, 8000);
+    ws.onopen = () => { clearTimeout(t); report(name, true, "WebSocket opened"); ws.close(); done(); };
+    ws.onerror = () => { clearTimeout(t); report(name, false, "WebSocket failed (see the console for why)"); done(); };
+  });
+}
+document.getElementById("go").onclick = async () => {
+  out.innerHTML = "";
+  const base = document.getElementById("url").value;
+  report("this page's origin", null, location.origin + (window.isSecureContext ? " (secure context)" : " (not a secure context)"));
+  await fetchTest("fetch() of the sourcetable, normal (CORS) mode", base, {cache: "no-store"});
+  await wsTest("WebSocket to the caster", base.replace(/^http/, "ws") + "Dclt");
+};
+</script>
+</body>
+</html>

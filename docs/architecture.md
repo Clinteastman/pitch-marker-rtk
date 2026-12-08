@@ -25,10 +25,43 @@
 
 ### Phone app
 
-- Connects to the caster over mobile data, receives corrections and forwards them to the rover over Bluetooth.
+- Gets corrections from the caster over mobile data to the rover. A web page cannot fetch them itself (see "the browser problem" below), so either the rover fetches them through the phone's hotspot, or a relay is needed.
 - Reads the rover's position back.
 - Stores pitch layouts (rugby union, football, cricket and so on) anchored to corner points recorded on the first visit.
 - Guidance screen: distance off the line, steer left / right, paint on / paint off.
+
+### Rover to phone link
+
+The Bluetooth contract (service, characteristics, NMEA out, RTCM in, packet sizes) is in [ble-protocol.md](ble-protocol.md). A simulator in [`sim/`](../sim/) follows it, so the app can be built and tested before any hardware is bought. Notes on what Ian's current app would need to change are in [phone-app-notes.md](phone-app-notes.md).
+
+## Getting corrections to the rover: the browser problem
+
+The first plan was for the phone app (a web page on GitHub Pages, so https) to fetch corrections from RTK2go over mobile data and pass them to the rover over Bluetooth. **A web page cannot do this directly.** Tested on 8 December 2026 with the built-in browser (Chromium 156) and [`sim/web/browser-check.html`](../sim/web/browser-check.html):
+
+| Test | From an https page | From an http page |
+|------|--------------------|-------------------|
+| `fetch("http://rtk2go.com:2101/")` | Blocked: "Mixed Content". The request never leaves the browser | Request goes out, but the reply is blocked: "No 'Access-Control-Allow-Origin' header" (CORS) |
+| `new WebSocket("ws://rtk2go.com:2101/...")` | Blocked at once: "An insecure WebSocket connection may not be initiated from a page loaded over HTTPS" | Fails: the caster does not speak WebSocket |
+
+And from a plain Python client on the same PC:
+
+- **No https.** RTK2go has no TLS on ports 2101, 2102 or 443, so there is no secure address to switch to.
+- **No CORS.** The caster sends no CORS headers. Sending the email login needs an `Authorization` header, which makes the browser send a CORS "preflight" (`OPTIONS`) first. RTK2go answered that with `403` and "You have just sent nonsense to the NTRIP Caster... Connection dropped and marked a bad." So a browser trying this risks getting the phone's IP address banned.
+- **Not quite HTTP.** NTRIP v1 replies `ICY 200 OK` instead of `HTTP/1.1 200 OK`, which `fetch()` does not accept. NTRIP v2 is real HTTP, but RTK2go still demands the email login, so the preflight problem stays.
+- An http page is no way round it: Web Bluetooth only works on https (or localhost), so an http page could fetch nothing and also could not talk to the rover.
+
+So something other than the web page has to talk NTRIP. The options:
+
+| Option | How | Good | Bad |
+|--------|-----|------|-----|
+| **A. ESP32 fetches corrections itself** | The rover's ESP32-S3 joins the phone's Wi-Fi hotspot and runs a small NTRIP client. Bluetooth then only carries position to the phone | No server to run or pay for. No browser limits. Takes 1-1.5 KB/s of traffic off the Bluetooth link, so the packet size worry goes away. Same rover works with any phone that has a hotspot | Phone hotspot must be on. Wi-Fi name, password and mountpoint must be set in the ESP32 once (a settings characteristic over Bluetooth, or a setup page). A bit more battery |
+| B. Small relay over secure WebSocket | A Cloudflare Worker (it can open raw TCP with `connect()`) logs in to RTK2go and passes the bytes to the page over `wss://`. The page forwards them to the rover as in [ble-protocol.md](ble-protocol.md) | Rover firmware stays dumb. Uses the protocol already written | A server someone has to own and keep running. Free-plan CPU limits on long connections need checking. Every user reaches RTK2go from Cloudflare addresses, which RTK2go may limit. The email sits in the Worker as a secret |
+| C. Own caster with https and CORS | Run a caster behind a TLS proxy that adds CORS headers | Full control | Most work and the most to maintain |
+| D. Native app wrapper | Wrap Ian's page in a small Android app (for example Capacitor) that can open raw TCP | No server | Leaves "just open a web page" behind; app store or side-loading |
+
+**Recommendation: option A, the ESP32 fetches its own corrections over the phone's hotspot.** It needs no server and nothing for the club to maintain, it removes the hardest part of the Bluetooth link (RTCM writes and packet sizes), and the ESP32-S3 in the Stage 1 kit already has Wi-Fi. Keep option B as the fallback if hotspots prove unreliable in testing. The Corrections characteristic stays in the protocol so either way works, and the simulator already exercises it. Nothing is built for either yet.
+
+What still needs proving with hardware: that a phone's hotspot and Chrome with Bluetooth can run together for an hour without dropping, and the battery cost.
 
 ## Enclosures and mounts
 
