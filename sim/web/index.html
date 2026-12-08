@@ -181,32 +181,48 @@ function guide() {
   $("along").textContent = along.toFixed(2) + " m along, " + len.toFixed(2) + " m line" + (reversed ? ", walking B to A" : "");
 }
 
-/* ---- transports: both give onText, onStatus and a write(bytes) ---- */
+/* ---- transports: one rover link at a time. Each gives text, status and a write(bytes) ---- */
 let writeRtcm = null;
+let link = null;   // the active connection: {close()}. Callbacks from any older one are ignored.
 function linkText(t) { $("link").textContent = t; }
+function newLink(close) {
+  if (link) { const old = link; link = null; old.close(); }
+  writeRtcm = null; buf = ""; lost("Not connected");
+  link = {close};
+  return link;
+}
+function linkDown(me, text) {
+  if (link !== me) return;   // a connection we already replaced
+  link = null; writeRtcm = null;
+  linkText(text); lost("Not connected");
+}
 
 $("btWs").onclick = () => {
   const ws = new WebSocket($("wsUrl").value);
+  const me = newLink(() => ws.close());
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => { linkText("WebSocket connected."); writeRtcm = async b => ws.send(b); };
-  ws.onmessage = e => typeof e.data === "string" ? feedText(e.data) : handleStatus(new DataView(e.data));
-  ws.onclose = () => { linkText("WebSocket closed."); writeRtcm = null; lost("Not connected"); };
-  ws.onerror = () => linkText("WebSocket error. Is the simulator running?");
+  ws.onopen = () => { if (link !== me) return; linkText("WebSocket connected."); writeRtcm = async b => ws.send(b); };
+  ws.onmessage = e => { if (link !== me) return; typeof e.data === "string" ? feedText(e.data) : handleStatus(new DataView(e.data)); };
+  ws.onclose = () => linkDown(me, "WebSocket closed.");
+  ws.onerror = () => { if (link === me) linkText("WebSocket error. Is the simulator running?"); };
 };
 
 $("btBle").onclick = async () => {
   if (!navigator.bluetooth) { linkText("No Web Bluetooth here. Use Chrome on Android or a PC, over https or localhost."); return; }
+  let dev = null;
   try {
-    const dev = await navigator.bluetooth.requestDevice({filters: [{services: [SERVICE]}]});
-    dev.addEventListener("gattserverdisconnected", () => { linkText("Bluetooth disconnected."); writeRtcm = null; lost("Not connected"); });
+    dev = await navigator.bluetooth.requestDevice({filters: [{services: [SERVICE]}]});
+    const me = newLink(() => { if (dev.gatt.connected) dev.gatt.disconnect(); });
+    dev.addEventListener("gattserverdisconnected", () => linkDown(me, "Bluetooth disconnected."));
     const gatt = await dev.gatt.connect();
     const svc = await gatt.getPrimaryService(SERVICE);
     const nm = await svc.getCharacteristic(NMEA_CH), st = await svc.getCharacteristic(STATUS_CH), rt = await svc.getCharacteristic(RTCM_CH);
     const dec = new TextDecoder();
-    nm.addEventListener("characteristicvaluechanged", e => feedText(dec.decode(e.target.value)));
-    st.addEventListener("characteristicvaluechanged", e => handleStatus(e.target.value));
+    nm.addEventListener("characteristicvaluechanged", e => { if (link === me) feedText(dec.decode(e.target.value)); });
+    st.addEventListener("characteristicvaluechanged", e => { if (link === me) handleStatus(e.target.value); });
     await nm.startNotifications();
     await st.startNotifications();
+    if (link !== me) return;   // replaced while we were connecting
     handleStatus(await st.readValue());
     writeRtcm = b => rt.writeValueWithoutResponse(b);
     linkText("Bluetooth connected to " + (dev.name || "rover") + ".");
