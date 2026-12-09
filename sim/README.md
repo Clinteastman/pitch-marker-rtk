@@ -10,6 +10,7 @@ What is here:
 - **Test page** (`web/index.html`). A reference phone client: connects, shows the fix, forwards corrections in packet-sized writes, and gives straight-line steer left / right guidance.
 - **Corrections check** (`python -m pmsim ntrip`). Connects to a real RTK2go mountpoint and reports which RTCM messages arrive and how often.
 - **Browser check** (`web/browser-check.html`). Shows whether a web page can reach the caster. Short answer: no. See [architecture.md](../docs/architecture.md).
+- **Fake receiver and fake caster** (`python -m pmsim receiver`, `python -m pmsim caster`). A fake LG290P on a TCP port and a fake NTRIP caster (v1 and v2), for testing the rover firmware on a PC. See [firmware/README.md](../firmware/README.md).
 
 ## Set up (Windows, once)
 
@@ -124,4 +125,6 @@ They cover NMEA checksums and lat/lon formatting, the paths, the geo maths, RTCM
 | `pmsim/ble_winrt.py` | Bluetooth transport (Windows) |
 | `pmsim/rtcm.py` | RTCM3 frame parser, CRC-24Q, fake frames |
 | `pmsim/ntrip.py` | NTRIP client and sourcetable |
+| `pmsim/receiver.py` | fake LG290P on TCP, for the firmware's PC build |
+| `pmsim/caster.py` | fake NTRIP caster, v1 and v2, with logins and dropped streams |
 | `web/` | test page and browser check page |

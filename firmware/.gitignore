@@ -1,0 +1,4 @@
+# PlatformIO build output and downloaded libraries
+.pio/
+# PC build (cmake -B host/build)
+host/build/

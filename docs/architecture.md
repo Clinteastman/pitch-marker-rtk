@@ -60,7 +60,7 @@ So something other than the web page has to talk NTRIP. The options:
 | C. Own caster with https and CORS | Run a caster behind a TLS proxy that adds CORS headers | Full control | Most work and the most to maintain |
 | D. Native app wrapper | Wrap Ian's page in a small Android app (for example Capacitor) that can open raw TCP | No server | Leaves "just open a web page" behind; app store or side-loading |
 
-**Recommendation: option A, the ESP32 fetches its own corrections over the phone's hotspot.** It needs no server and nothing for the club to maintain, it removes the hardest part of the Bluetooth link (RTCM writes and packet sizes), and the ESP32-S3 in the Stage 1 kit already has Wi-Fi. Keep option B as the fallback if hotspots prove unreliable in testing. The Corrections characteristic stays in the protocol so either way works, and the simulator already exercises it. Nothing is built for either yet.
+**Recommendation: option A, the ESP32 fetches its own corrections over the phone's hotspot.** It needs no server and nothing for the club to maintain, it removes the hardest part of the Bluetooth link (RTCM writes and packet sizes), and the ESP32-S3 in the Stage 1 kit already has Wi-Fi. Keep option B as the fallback if hotspots prove unreliable in testing. The Corrections characteristic stays in the protocol so either way works, and the simulator already exercises it. Option A firmware is in [`firmware/`](../firmware/): on 9 December 2026 it was proven on a PC against the simulator and in one 100 s live run against RTK2go, but not yet on real hardware.
 
 What still needs proving with hardware: that a phone's hotspot and Chrome with Bluetooth can run together for an hour without dropping, and the battery cost.
 
