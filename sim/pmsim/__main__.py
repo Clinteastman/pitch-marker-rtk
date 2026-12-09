@@ -1,4 +1,4 @@
-"""Command line: python -m pmsim rover | mark | ntrip | sourcetable
+"""Command line: python -m pmsim rover | mark | ntrip | sourcetable | receiver | caster
 
 Run from the sim/ folder. See sim/README.md.
 """
@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import ntrip, paths, rtcm
+from . import caster, ntrip, paths, receiver, rtcm
 from .engine import MODES, Rover
 from .geo import Origin
 from .hub import Hub
@@ -184,13 +184,16 @@ def main(argv=None):
     s.add_argument("--near", type=latlon, default=(52.38, -2.21))
     s.add_argument("--count", type=int, default=10)
 
+    receiver.add_cli(sub)
+    caster.add_cli(sub)
+
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     if args.cmd == "mark":
         from . import markrun
         return markrun.main(args)
-    fn = {"rover": run_rover, "ntrip": run_ntrip, "sourcetable": run_sourcetable}[args.cmd]
+    fn = getattr(args, "func", None) or {"rover": run_rover, "ntrip": run_ntrip, "sourcetable": run_sourcetable}[args.cmd]
     try:
         return asyncio.run(fn(args)) or 0
     except KeyboardInterrupt:

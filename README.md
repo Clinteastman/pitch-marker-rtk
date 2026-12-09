@@ -27,7 +27,7 @@ See [docs/architecture.md](docs/architecture.md) for the detail and [docs/parts.
 
 ## Status
 
-Early planning. No hardware is built yet. A software simulator of the rover is in [sim/](sim/), so the phone side can be tested first; the Bluetooth contract it follows is in [docs/ble-protocol.md](docs/ble-protocol.md).
+Early planning. No hardware is built yet. A software simulator of the rover is in [sim/](sim/), so the phone side can be tested first; the Bluetooth contract it follows is in [docs/ble-protocol.md](docs/ble-protocol.md). The rover firmware for the ESP32-S3 is in [firmware/](firmware/); so far it is tested on a PC only.
 
 The plan is to prove it works in small, cheap stages before asking a club to fund anything. See [docs/test-plan.md](docs/test-plan.md) for the pass / fail checks at each stage.
 
