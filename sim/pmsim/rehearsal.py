@@ -621,7 +621,28 @@ def add_cli(sub):
     r.set_defaults(func=run_cli)
 
 
+CASTER_FAULTS = ("caster-drop", "corr-stall")   # need the fake caster: RTK2go is never dropped on purpose
+
+
+def faults_problem(args):
+    """What is wrong with --faults for this run, or None. Checked before anything starts,
+    so a bad mix never fails half way round the pitch."""
+    want = FAULTS if args.faults == "all" else [f for f in args.faults.split(",") if f]
+    bad = [f for f in want if f not in FAULTS]
+    if bad:
+        return f"unknown fault {', '.join(bad)}: choose from {', '.join(FAULTS)}, or all"
+    if args.caster != "fake":
+        real = [f for f in want if f in CASTER_FAULTS]
+        if real:
+            return f"{', '.join(real)} need --caster fake: the real caster is not dropped or stalled on purpose"
+    return None
+
+
 async def run_cli(args):
+    problem = faults_problem(args)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
     if not Path(args.exe or EXE).exists():
         print(f"needs the firmware host build at {EXE} (see firmware/README.md)", file=sys.stderr)
         return 2

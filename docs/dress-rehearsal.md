@@ -50,7 +50,7 @@ One run by hand:
 .venv\Scripts\python -m pmsim rehearse --caster fake --setup place --faults all --out logs\mine
 ```
 
-`--caster rtk2go --mount Dclt` for the real caster, `--setup pegs` or `place`, `--faults caster-drop,reload` (or `all`), `--size 100,70,10`, `--headed` to watch Chrome. `python -m pmsim rehearse --help` lists the rest.
+`--caster rtk2go --mount Dclt` for the real caster, `--setup pegs` or `place`, `--faults caster-drop,reload` (or `all`; the caster faults only work with the fake caster), `--size 100,70,10`, `--headed` to watch Chrome. `python -m pmsim rehearse --help` lists the rest.
 
 **Being kind to RTK2go.** Run A opens one connection for the whole job. The firmware never retries sooner than 5 s and backs off further on refusals. Do not run A in a loop.
 
@@ -150,7 +150,7 @@ Tests for these:
 - `sim/tests/js/guidance.test.js`: three new tests for carrying on after a reload (mid-dash, after rolling on past the stop, during the pegs).
 - `sim/tests/test_rehearsal.py`: the fault hooks, the walker's side channel, the Wi-Fi relay, how paint laid twice is measured, and the real page in Chrome served by the real firmware core: it gets its link back by itself after a drop and after a silent link, and carries on after a reload. That last test failed on the page without the watchdog, as it should.
 
-All tests pass: simulator 86 (pytest), page 40 (`node --test`), firmware core 60 (`pmcore_tests`).
+All tests pass: simulator 87 (pytest), page 40 (`node --test`), firmware core 60 (`pmcore_tests`).
 
 ## Decisions for Chris and Ian
 

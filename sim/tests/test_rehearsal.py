@@ -42,6 +42,18 @@ def test_rover_force_goes_by_how_good_the_fix_is_not_the_nmea_number():
     assert rover.step(0.5, now=100.5)[1].fix == nmea.RTK_FLOAT
 
 
+def test_caster_faults_need_the_fake_caster_and_are_refused_before_the_run():
+    def problem(caster, faults):
+        return rehearsal.faults_problem(argparse.Namespace(caster=caster, faults=faults))
+    assert problem("fake", "all") is None
+    assert problem("rtk2go", "") is None
+    assert problem("rtk2go", "fix-loss,ws-drop,ws-freeze,reload") is None
+    assert "caster-drop, corr-stall" in problem("rtk2go", "all")
+    assert "corr-stall" in problem("rtk2go", "fix-loss,corr-stall")
+    assert "unknown fault wifi" in problem("fake", "wifi")
+    assert asyncio.run(rehearsal.run_cli(argparse.Namespace(caster="rtk2go", faults="caster-drop"))) == 2
+
+
 def test_caster_drop_now_and_stall():
     async def go():
         caster = FakeCaster(mounts=["TEST"])
