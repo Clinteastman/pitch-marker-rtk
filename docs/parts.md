@@ -30,7 +30,9 @@ Two receivers and two Bluetooth bridges. The base sits on a tripod or post and p
 
 Branded alternative for the receiver: [Waveshare LG290P, AliExpress](https://www.aliexpress.com/item/1005010589099378.html) at £109.19 each, which brings stage 1 to about £238. Also sold in the UK as the [SparkFun LG290P breakout, The Pi Hut](https://thepihut.com/products/sparkfun-quadband-gnss-rtk-breakout-lg290p-qwiic) at £173.70.
 
-Assumed already owned: USB power banks, USB cables, a phone.
+Assumed already owned: USB power banks (for the base on the test bench), USB cables, a phone.
+
+The rover runs on its own 18650 battery inside a splash-proof printed box. The battery, charge board, switch, SMA bulkhead and seals add a few pounds each and are not priced yet. See [enclosures/rover](../enclosures/rover/README.md) for the list.
 
 ## Stage 4: permanent base (club funded, only after stages 1-3 pass)
 
