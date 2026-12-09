@@ -1,8 +1,46 @@
 #include "web_server.h"
 
-#include <cstdlib>
+#include <cctype>
 
 namespace pm {
+
+namespace {
+
+std::string lower(std::string s) {
+  for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  return s;
+}
+
+// True if there is no Origin header (not a browser page, or a same-site GET)
+// or it names the host the request was sent to.
+bool sameOrigin(const HttpRequest& r) {
+  auto o = r.headers.find("origin");
+  if (o == r.headers.end()) return true;
+  auto h = r.headers.find("host");
+  if (h == r.headers.end()) return false;
+  std::string origin = lower(o->second);
+  size_t scheme = origin.find("://");
+  if (scheme == std::string::npos) return false;  // includes "null"
+  std::string host = origin.substr(scheme + 3);
+  host = host.substr(0, host.find('/'));
+  return !host.empty() && host == lower(h->second);
+}
+
+// Content-Length: digits only, and not absurd. False if malformed.
+bool contentLength(const HttpRequest& r, size_t& out) {
+  out = 0;
+  auto cl = r.headers.find("content-length");
+  if (cl == r.headers.end()) return true;
+  const std::string& v = cl->second;
+  if (v.empty() || v.size() > 7) return false;
+  for (char ch : v) {
+    if (ch < '0' || ch > '9') return false;
+    out = out * 10 + static_cast<size_t>(ch - '0');
+  }
+  return true;
+}
+
+}  // namespace
 
 bool WebServer::begin(uint16_t port) {
   stop();
@@ -36,7 +74,8 @@ void WebServer::queueAll(const std::string& frame) {
       droppedSlow_++;
       log("web: dropping a slow /rover client");
       c.out.clear();
-      c.kind = Kind::Closing;
+      closeSoon(c);
+      c.closeAt = now_;  // nothing left worth sending
       continue;
     }
     c.out += frame;
@@ -60,14 +99,20 @@ void WebServer::respond(Client& c, int code, const char* status, const char* typ
   c.out += extraHeaders;
   c.out += "Cache-Control: no-cache\r\nConnection: close\r\n\r\n";
   c.out += body;
+  closeSoon(c);
+}
+
+void WebServer::closeSoon(Client& c) {
+  if (c.kind == Kind::Closing) return;  // keep the first deadline
   c.kind = Kind::Closing;
+  c.closeAt = now_ + kCloseGraceMs;
 }
 
 void WebServer::handleHttp(Client& c, uint32_t now) {
   size_t end = c.in.find("\r\n\r\n");
-  if (end == std::string::npos) {
+  if (end == std::string::npos || end > kMaxHead) {
     if (c.in.size() > kMaxHead) respond(c, 431, "Request Header Fields Too Large", "text/plain", "too big\n");
-    else if (now - c.since > kHeadTimeoutMs) c.kind = Kind::Closing;
+    else if (now - c.since > kHeadTimeoutMs) closeSoon(c);
     return;
   }
   HttpRequest req;
@@ -76,20 +121,31 @@ void WebServer::handleHttp(Client& c, uint32_t now) {
     return;
   }
   std::string body;
+  size_t need = 0;
   if (req.method == "POST") {
-    auto cl = req.headers.find("content-length");
-    size_t need = cl == req.headers.end() ? 0 : static_cast<size_t>(strtoul(cl->second.c_str(), nullptr, 10));
+    if (!contentLength(req, need)) {
+      respond(c, 400, "Bad Request", "text/plain", "bad content length\n");
+      return;
+    }
     if (need > kMaxBody) {
       respond(c, 413, "Payload Too Large", "text/plain", "too big\n");
       return;
     }
     if (c.in.size() < end + 4 + need) {
-      if (now - c.since > kHeadTimeoutMs) c.kind = Kind::Closing;
+      if (now - c.since > kHeadTimeoutMs) closeSoon(c);
       return;  // wait for the rest of the body
     }
     body = c.in.substr(end + 4, need);
   }
-  c.in.clear();
+  // Keep anything after this request: a browser may send its first WebSocket
+  // frame straight after the upgrade.
+  c.in.erase(0, end + 4 + need);
+
+  if ((req.isWebSocket() || req.method == "POST") && !sameOrigin(req)) {
+    log("web: refused a request from another site's page");
+    respond(c, 403, "Forbidden", "text/plain", "forbidden\n");
+    return;
+  }
 
   if (req.isWebSocket()) {
     if (req.path != "/rover" && req.path != "/corrections") {
@@ -107,7 +163,7 @@ void WebServer::handleHttp(Client& c, uint32_t now) {
       // own, so say so and close: 1000 is a normal close.
       std::string reason = std::string("\x03\xE8", 2) + kCorrectionsCloseReason;
       c.out += wsFrame(WsOp::Close, reason);
-      c.kind = Kind::Closing;
+      closeSoon(c);
     }
     return;
   }
@@ -136,7 +192,13 @@ void WebServer::handleHttp(Client& c, uint32_t now) {
     else respond(c, 404, "Not Found", "text/plain", "not found\n");
     return;
   }
-  respond(c, 200, "OK", a->contentType, std::string(reinterpret_cast<const char*>(a->data), a->len), a->gzip);
+  // Headers now; the file itself is sent straight from flash, never copied.
+  respond(c, 200, "OK", a->contentType, std::string(), a->gzip);
+  size_t at = c.out.rfind("Content-Length: 0\r\n");
+  c.out.replace(at, 19, "Content-Length: " + std::to_string(a->len) + "\r\n");
+  c.body = a->data;
+  c.bodyLen = a->len;
+  c.bodyOff = 0;
 }
 
 void WebServer::handleWs(Client& c, uint32_t now) {
@@ -156,7 +218,7 @@ void WebServer::handleWs(Client& c, uint32_t now) {
         break;
       case WsOp::Close:
         c.out += wsFrame(WsOp::Close, m.data.substr(0, 2));
-        c.kind = Kind::Closing;
+        closeSoon(c);
         return;
       default:
         break;  // text from the page and pongs are ignored
@@ -164,12 +226,13 @@ void WebServer::handleWs(Client& c, uint32_t now) {
   }
   if (!ok) {
     c.out += wsFrame(WsOp::Close, std::string("\x03\xEA", 2));  // 1002 protocol error
-    c.kind = Kind::Closing;
+    closeSoon(c);
   }
   (void)now;
 }
 
 void WebServer::loop(uint32_t now) {
+  now_ = now;
   if (listener_ == net::kNone) return;
   for (;;) {
     net::Sock s = net::acceptClient(listener_);
@@ -200,19 +263,19 @@ void WebServer::loop(uint32_t now) {
       if (c.kind != Kind::Closing) c.in.append(reinterpret_cast<char*>(buf), static_cast<size_t>(n));
       if (c.in.size() > kMaxHead + kMaxBody + WsReader::kMaxMessage) break;
     }
-    if (closed) {
-      if (c.kind == Kind::Rover) log("web: /rover client left");
-      net::closeSock(c.sock);
-      c.sock = net::kNone;
-      continue;
-    }
+    // A request can arrive together with the client's end of the connection:
+    // answer it first, then close.
     if (c.kind == Kind::Http) handleHttp(c, now);
     else if (c.kind == Kind::Rover) handleWs(c, now);
+    if (closed) {
+      if (c.kind == Kind::Rover) log("web: /rover client left");
+      closeSoon(c);
+    }
 
     if (c.kind == Kind::Rover) {
       if (now - c.lastIn > kIdleMs) {
         log("web: /rover client silent for 30 s, closing");
-        c.kind = Kind::Closing;
+        closeSoon(c);
       } else if (now - c.lastPing >= kPingEveryMs) {
         c.out += wsFrame(WsOp::Ping, std::string());
         c.lastPing = now;
@@ -229,7 +292,21 @@ void WebServer::loop(uint32_t now) {
       if (n == 0) break;
       c.out.erase(0, static_cast<size_t>(n));
     }
-    if (c.sock != net::kNone && c.kind == Kind::Closing && (c.out.empty() || now - c.lastIn > kIdleMs)) {
+    while (c.sock != net::kNone && c.out.empty() && c.bodyOff < c.bodyLen) {
+      int n = net::sendSome(c.sock, c.body + c.bodyOff, c.bodyLen - c.bodyOff);
+      if (n < 0) {
+        net::closeSock(c.sock);
+        c.sock = net::kNone;
+        break;
+      }
+      if (n == 0) break;
+      c.bodyOff += static_cast<size_t>(n);
+    }
+    bool sent = c.out.empty() && c.bodyOff >= c.bodyLen;
+    // Closing: once all is sent, or when the grace time is up even if the
+    // client is still sending us bytes but not reading.
+    if (c.sock != net::kNone && c.kind == Kind::Closing &&
+        (sent || static_cast<int32_t>(now - c.closeAt) >= 0)) {
       net::closeSock(c.sock);
       c.sock = net::kNone;
     }

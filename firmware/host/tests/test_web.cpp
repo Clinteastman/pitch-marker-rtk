@@ -226,7 +226,9 @@ TEST(setup_form_new_hotspot_needs_password_again) {
   auto r = applySetupForm(saved, {{"ssid", "Ian phone"}});
   CHECK(r.ok);
   CHECK_STR(r.settings.wifiPass, "");
+  CHECK_STR(r.settings.user, "");  // the login would cross a new network in plain text
   CHECK(anyHas(r.messages, "pass cleared"));
+  CHECK(anyHas(r.messages, "user cleared"));
 
   auto open = applySetupForm(saved, {{"ssid", "Open net"}, {"open", "1"}, {"pass", "ignored-pass"}});
   CHECK(open.ok);
@@ -440,6 +442,67 @@ TEST(web_server_end_to_end) {
     net::closeSock(c);
     pump(srv, net::kNone, got, [&] { return srv.roverClients() == 0; });
     CHECK_EQ(srv.roverClients(), size_t(0));
+  }
+  srv.stop();
+}
+
+TEST(web_server_refuses_other_sites_and_bad_requests) {
+  CHECK(net::startup());
+  int posts = 0;
+  std::string rtcmIn;
+  WebServer::Hooks h;
+  h.asset = [](const std::string& p) -> const WebAsset* { return p == "/index.html" ? &kAsset : nullptr; };
+  h.setupPost = [&](const std::map<std::string, std::string>&) {
+    posts++;
+    return std::string("saved");
+  };
+  h.rtcm = [&](const uint8_t* d, size_t n) { rtcmIn.append(reinterpret_cast<const char*>(d), n); };
+  WebServer srv(h);
+  CHECK(srv.begin(0));
+  auto ask = [&](const std::string& req, const std::string& until) {
+    net::Sock c = net::connectLocal(srv.port());
+    sendStr(c, req);
+    std::string got;
+    pump(srv, c, got, [&] { return hasText(got, until); });
+    net::closeSock(c);
+    return got;
+  };
+  const std::string form = "ssid=x";
+  const std::string post = "POST /setup HTTP/1.1\r\nHost: rover.local\r\nContent-Length: 6\r\n";
+  // Another site's page posting the form, or opening the WebSocket: refused.
+  CHECK(hasText(ask(post + "Origin: http://evil.example\r\n\r\n" + form, "\r\n\r\n"), "403"));
+  CHECK(hasText(ask(post + "Origin: null\r\n\r\n" + form, "\r\n\r\n"), "403"));
+  CHECK(hasText(ask("GET /rover HTTP/1.1\r\nHost: rover.local\r\nOrigin: http://evil.example\r\n"
+                    "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: a\r\n\r\n", "\r\n\r\n"),
+                "403"));
+  CHECK_EQ(posts, 0);
+  // The rover's own page: fine, whatever the case of the name.
+  CHECK(hasText(ask(post + "Origin: http://Rover.local\r\n\r\n" + form, "saved"), "200 OK"));
+  CHECK_EQ(posts, 1);
+  // Bad Content-Length, and a head that is too big even though it is complete.
+  CHECK(hasText(ask("POST /setup HTTP/1.1\r\nContent-Length: -1\r\n\r\n", "\r\n\r\n"), "400"));
+  CHECK(hasText(ask("POST /setup HTTP/1.1\r\nContent-Length: 6x\r\n\r\n", "\r\n\r\n"), "400"));
+  CHECK(hasText(ask("GET / HTTP/1.1\r\nCookie: " + std::string(5000, 'c') + "\r\n\r\n", "\r\n\r\n"), "431"));
+  CHECK_EQ(posts, 1);
+
+  // A request followed at once by the client's end of the connection still gets its answer.
+  {
+    net::Sock c = net::connectLocal(srv.port());
+    sendStr(c, "GET / HTTP/1.0\r\n\r\n");
+    net::shutdownSend(c);
+    std::string got;
+    CHECK(pump(srv, c, got, [&] { return hasText(got, "\r\n\r\nhi"); }));
+    CHECK(hasText(got, "Content-Length: 2\r\n"));
+    net::closeSock(c);
+  }
+  // A frame sent in the same packet as the upgrade is not lost.
+  {
+    net::Sock c = net::connectLocal(srv.port());
+    sendStr(c, "GET /rover HTTP/1.1\r\nHost: rover.local\r\nOrigin: http://rover.local\r\nUpgrade: websocket\r\n"
+               "Connection: Upgrade\r\nSec-WebSocket-Key: a\r\n\r\n" + clientFrame(WsOp::Binary, "rtcm!"));
+    std::string got;
+    CHECK(pump(srv, c, got, [&] { return rtcmIn == "rtcm!"; }));
+    net::closeSock(c);
   }
   srv.stop();
 }

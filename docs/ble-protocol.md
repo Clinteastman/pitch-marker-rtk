@@ -19,7 +19,7 @@ The firmware that follows this is in [`firmware/`](../firmware/).
 
 - Device name: `PitchRTK-` plus 4 hex digits from the chip's MAC, for example `PitchRTK-3F9A`. The simulator uses `PitchRTK-SIM`.
 - Advertise the service UUID below, so the app can filter on it in `navigator.bluetooth.requestDevice({filters: [{services: [SERVICE]}]})`.
-- No pairing or bonding. Anyone in range can connect. The rover does store the hotspot password and the caster login (see Settings), but it never sends them back out. A stranger in Bluetooth range could overwrite the settings, but could not get the login out: pointing the rover at a different caster clears the saved user and caster password unless they are sent again in the same change, so the rover never sends the saved email to someone else's caster. That is a nuisance, not a leak, and fine for a line marker.
+- No pairing or bonding. Anyone in range can connect. The rover does store the hotspot password and the caster login (see Settings), but it never sends them back out. A stranger in Bluetooth range could overwrite the settings, but could not get the login out: pointing the rover at a different caster or a different hotspot clears the saved user and caster password unless they are sent again in the same change. So the rover never sends the saved email to someone else's caster, or across someone else's network (NTRIP sends the login in plain text). That is a nuisance, not a leak, and fine for a line marker.
 - One phone at a time.
 
 ## Service and characteristics
@@ -168,7 +168,7 @@ user=someone@example.com
 apply
 ```
 
-**Replies.** Every line gets a short notification: `ok <key>`, `ok apply`, or `err <key>: <reason>`, for example `err port: 1 to 65535`. Before `ok apply` there can be `note` lines: `note user cleared: the caster changed, send user again` when the caster changed without a new user, and `note pass cleared: the hotspot changed, send pass again` when the hotspot changed without a new password. A reply never contains a value, so a password can never come back out. Unknown keys get `err unknown key` and lines without `=` that are not a command get `err unknown command`, again without repeating what was sent. Lines over 200 bytes get `err line too long`.
+**Replies.** Every line gets a short notification: `ok <key>`, `ok apply`, or `err <key>: <reason>`, for example `err port: 1 to 65535`. Before `ok apply` there can be `note` lines: `note user cleared: the caster changed, send user again` (or `the hotspot changed`) when the caster or the hotspot changed without a new user, the same for `ntrippass reset`, and `note pass cleared: the hotspot changed, send pass again` when the hotspot changed without a new password. A reply never contains a value, so a password can never come back out. Unknown keys get `err unknown key` and lines without `=` that are not a command get `err unknown command`, again without repeating what was sent. Lines over 200 bytes get `err line too long`.
 
 **Reading** gives the saved settings as the same `key=value` lines, except the secrets, which read `set` or `unset`:
 

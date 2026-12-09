@@ -163,12 +163,24 @@ TEST(settings_hotspot_change_clears_password) {
   setSetting(saved, "ssid", "MyHotspot");
   setSetting(saved, "pass", kWifiPass);
   SettingsEditor e(saved);
+  setSetting(saved, "host", "rtk2go.com");
+  setSetting(saved, "mount", "Dclt");
+  setSetting(saved, "user", kEmail);
+  setSetting(saved, "ntrippass", "caster-secret");
+  e.reset(saved);
   feedText(e, "ssid=EvilTwin\napply\n", 20);
   CHECK(e.saved().wifiPass.empty());
-  CHECK(mentions(e.takeReplies(), "note pass cleared"));
+  // The caster login would cross the stranger's network in plain text: cleared too.
+  CHECK(e.saved().user.empty());
+  CHECK_STR(e.saved().casterPass, "none");
+  auto replies = e.takeReplies();
+  CHECK(mentions(replies, "note pass cleared"));
+  CHECK(mentions(replies, "note user cleared: the hotspot changed"));
+  CHECK(!mentions(replies, kEmail));
   SettingsEditor ok(saved);
-  feedText(ok, "ssid=NewPhone\npass=" + kWifiPass + "\napply\n", 20);
+  feedText(ok, "ssid=NewPhone\npass=" + kWifiPass + "\nuser=" + kEmail + "\napply\n", 20);
   CHECK_STR(ok.saved().wifiPass, kWifiPass);
+  CHECK_STR(ok.saved().user, kEmail);
   // The guard only looks at changes made since the last apply.
   SettingsEditor two(saved);
   feedText(two, "pass=" + kWifiPass + "\napply\nssid=Other\napply\n", 20);

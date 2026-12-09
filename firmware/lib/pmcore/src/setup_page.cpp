@@ -144,8 +144,8 @@ std::string setupPageHtml(const Settings& s, const std::vector<std::string>& mes
        "<option value=\"2\"" + (s.ntripVersion == 2 ? " selected" : "") + ">2</option></select>";
   h += std::string("<label><input type=\"checkbox\" name=\"gga\" value=\"1\"") + (s.sendGga ? " checked" : "") +
        "> Send our position to the caster (only if the mountpoint needs it)</label>";
-  h += "<p><small>Changing the caster clears the saved user unless you type it again. Changing the hotspot "
-       "clears the saved hotspot password the same way.</small></p>";
+  h += "<p><small>Changing the caster clears the saved user and caster password unless you type them again. "
+       "Changing the hotspot clears those and the hotspot password the same way.</small></p>";
   h += "<button type=\"submit\">Save</button></form>";
   h += "<p><a href=\"/\">Back to the rover page</a></p>";
   h += "<script>"

@@ -19,6 +19,7 @@ int sendSome(Sock s, const uint8_t* data, size_t len);  // bytes sent (0 = try l
 void closeSock(Sock s);
 uint16_t boundPort(Sock s);              // the port actually bound (for port 0)
 Sock connectLocal(uint16_t port);        // to 127.0.0.1, waits for the connect (tests only)
+void shutdownSend(Sock s);               // send FIN, keep reading (tests only)
 
 }  // namespace net
 }  // namespace pm

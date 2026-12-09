@@ -9,6 +9,10 @@
 //   WS   /corrections   opens, then closes at once: the rover fetches its own corrections
 //   GET  /setup         setup form (hotspot and caster); POST /setup saves it
 //   GET  /status.json   Wi-Fi, NTRIP and fix state, and the rover's address. No secrets
+//
+// WebSocket upgrades and form posts from another site's page (an Origin header
+// that does not match Host) are refused, so a page the phone happens to open
+// cannot drive the rover.
 #pragma once
 
 #include <cstddef>
@@ -46,12 +50,13 @@ class WebServer {
   };
 
   static constexpr size_t kMaxClients = 6;
-  static constexpr size_t kMaxHead = 2048;
+  static constexpr size_t kMaxHead = 4096;
   static constexpr size_t kMaxBody = 2048;
   static constexpr size_t kMaxQueued = 16384;  // per WebSocket client (about 6 s of NMEA); more: dropped
   static constexpr uint32_t kHeadTimeoutMs = 10000;
   static constexpr uint32_t kPingEveryMs = 10000;
   static constexpr uint32_t kIdleMs = 30000;
+  static constexpr uint32_t kCloseGraceMs = 5000;  // time to finish sending before a hard close
   static constexpr const char* kCorrectionsCloseReason = "the rover gets corrections itself over Wi-Fi";
 
   explicit WebServer(Hooks hooks) : hooks_(std::move(hooks)) {}
@@ -77,12 +82,17 @@ class WebServer {
     uint32_t since = 0;
     uint32_t lastIn = 0;
     uint32_t lastPing = 0;
+    uint32_t closeAt = 0;  // when Closing: give up sending after this
+    const uint8_t* body = nullptr;  // a page file sent from flash after `out`, not copied
+    size_t bodyLen = 0;
+    size_t bodyOff = 0;
     WsReader ws;
   };
 
   void handleHttp(Client& c, uint32_t now);
   void respond(Client& c, int code, const char* status, const char* type, const std::string& body,
                bool gzip = false, const std::string& extraHeaders = std::string());
+  void closeSoon(Client& c);
   void handleWs(Client& c, uint32_t now);
   void queueAll(const std::string& frame);
   void log(const std::string& m) { if (hooks_.log) hooks_.log(m); }
@@ -92,6 +102,7 @@ class WebServer {
   uint16_t port_ = 0;
   std::vector<Client> clients_;
   uint32_t droppedSlow_ = 0;
+  uint32_t now_ = 0;
 };
 
 }  // namespace pm

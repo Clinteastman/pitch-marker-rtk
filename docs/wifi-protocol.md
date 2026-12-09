@@ -45,6 +45,7 @@ The same as the simulator's WebSocket server (`sim/pmsim/ws_server.py`), so a pa
 - **Binary frames from the phone**: RTCM3 corrections (option B), up to 16 KB per message, sent straight to the receiver. As with Bluetooth, they are counted but not sent on while the rover's own Wi-Fi corrections are flowing, so two streams never mix.
 - The rover pings every 10 s. A client silent for 30 s is dropped. A client that falls 16 KB (about 6 s of positions) behind is dropped rather than sent stale positions. The page should reconnect when the socket closes.
 - At most 6 connections at once (page loads and WebSockets together).
+- A WebSocket or form post from another site's page is refused (`403`): the browser's `Origin` header must match the address the request went to. So a web page the phone happens to open cannot drive the rover.
 
 ## First-time setup without Bluetooth
 
@@ -59,7 +60,7 @@ The setup page is also at `/setup` on the hotspot, for changes later. Bluetooth 
 How the form behaves:
 
 - Password and user boxes are always empty. Leave one empty to keep what is saved. Tick "Hotspot has no password" for an open hotspot.
-- Changing the caster clears the saved user and caster password, unless you type them again in the same save. Changing the hotspot name clears the hotspot password the same way. So nobody can point the rover at their own caster and collect the saved email address.
+- Changing the caster clears the saved user and caster password, unless you type them again in the same save. Changing the hotspot name clears those and the hotspot password the same way. So nobody can point the rover at their own caster, or at their own hotspot (NTRIP sends the login in plain text), and collect the saved email address.
 - Every value gets the same checks as a Bluetooth write. If any value is wrong, nothing is saved, and the message names the box but never repeats what was typed.
 
 ## Known limits
@@ -73,6 +74,7 @@ How the form behaves:
 - **Keeping the screen on.** The usual workaround is a short muted video played in a loop, started by a tap (browsers only play video after a tap). This works on iPhone Safari and Android Chrome. Or set the phone's screen timeout to its longest while marking. If the screen goes off, the browser pauses the page and the WebSocket drops; the page should reconnect when the screen comes back.
 - **Mobile data.** Corrections are about 1.4 KB/s, so about 5 MB an hour.
 - **The setup network is open and the setup page has no login.** It is only on while the rover is not on the hotspot. Someone nearby at that moment could change the settings, but can never read a password or the email back (see above). That is the same as Bluetooth, which also has no pairing.
+- **Corrections in are passed on as they are.** Bytes a phone sends on `/rover` (or the Bluetooth Corrections characteristic) go to the receiver unchecked, as they arrive in pieces. So a device already on the hotspot or the setup network could send the receiver commands. Only the phone and the rover should be on the hotspot.
 - **Bluetooth and Wi-Fi share one radio** on the ESP32-S3. Both together, at 10 Hz, needs testing on the real board.
 
 ## Changing the page

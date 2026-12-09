@@ -124,6 +124,14 @@ uint16_t boundPort(Sock s) {
   return ntohs(a.sin_port);
 }
 
+void shutdownSend(Sock s) {
+#ifdef _WIN32
+  shutdown(raw(s), SD_SEND);
+#else
+  shutdown(raw(s), SHUT_WR);
+#endif
+}
+
 Sock connectLocal(uint16_t port) {
   auto s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 #ifdef _WIN32
