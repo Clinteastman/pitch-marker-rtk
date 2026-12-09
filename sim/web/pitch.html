@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c1a0f">
+<title>PitchRTK pitch marking</title>
+<style>
+  /* One screen, portrait, phone in a fixed mount: a big cue band, a moving map, a few buttons.
+     Self-contained: no fonts, scripts or images from anywhere else, so the rover can serve it. */
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#0c1a0f;color:#fff;font:16px/1.3 system-ui,-apple-system,Roboto,sans-serif;-webkit-text-size-adjust:100%}
+  body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;
+       padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  #top{display:flex;align-items:center;gap:8px;padding:6px 8px;background:#000;font-weight:800}
+  #step{flex:1;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fix{font-size:15px;padding:5px 10px;border-radius:8px;white-space:nowrap}
+  .q0{background:#555}.q1,.q2,.bad{background:#d50000}.q5{background:#ffb300;color:#000}.q4{background:#00a63e}
+  #cue{flex:0 0 auto;min-height:24vh;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;
+       padding:8px;border-bottom:6px solid #000}
+  #cueText{font-size:clamp(38px,12vw,76px);font-weight:900;line-height:1.02;letter-spacing:.01em}
+  #cueSub{font-size:clamp(18px,5vw,26px);font-weight:700;margin-top:6px;opacity:.95;min-height:1.2em}
+  #mapBox{position:relative;flex:1;min-height:0}
+  #map{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
+  #off{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.7);font-size:22px;font-weight:800;padding:4px 10px;border-radius:8px}
+  #offNote{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.7);font-size:14px;font-weight:700;padding:3px 8px;border-radius:6px;display:none}
+  #note{position:absolute;left:8px;right:8px;top:8px;background:rgba(0,0,0,.8);font-size:18px;font-weight:700;padding:8px 10px;border-radius:8px;display:none;max-width:62%}
+  #bar{display:flex;gap:6px;padding:6px;background:#000}
+  button{font:inherit;font-weight:800;min-height:56px;border:2px solid #444;background:#1c1c1c;color:#fff;border-radius:12px;padding:6px 10px;flex:1}
+  button.go{background:#00a63e;border-color:#00a63e}
+  button.small{flex:0 0 auto}
+  button:active{filter:brightness(1.4)}
+  /* cue colours: one look per state, the same for every dash */
+  .c-painting{background:#087f23}
+  .c-down-soon{background:#ffb300;color:#000}
+  .c-down-now{background:#fff;color:#000;box-shadow:inset 0 0 0 10px #00c853}
+  .c-lift-now,.c-off-line,.c-no-fix-lift{background:#d50000}
+  .c-no-fix{background:#616161}
+  .c-front-up,.c-go,.c-back,.c-setup,.c-peg,.c-direction{background:#0d47a1}
+  .c-peg-here{background:#00c853;color:#000}
+  .c-done,.c-info{background:#263238}
+  /* the menu: link, setup and settings, out of the way while walking */
+  #menu{position:fixed;inset:0;background:#101910;overflow:auto;display:none;padding:12px 12px 40px;z-index:5}
+  #menu.open{display:block}
+  #menu h2{font-size:20px;margin:16px 0 6px}
+  #menu label{display:flex;align-items:center;gap:8px;min-height:44px;font-size:17px}
+  #menu input{font:inherit;font-size:17px;padding:8px;border-radius:8px;border:1px solid #555;background:#222;color:#fff}
+  #menu input[type=number]{width:6em}
+  #menu input[type=checkbox]{width:26px;height:26px}
+  #menu .row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+  #menu .row button{flex:1 1 40%}
+  /* placing the pitch on a map */
+  #place{position:fixed;inset:0;background:#101910;display:none;flex-direction:column;z-index:6;
+         padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  #place.open{display:flex}
+  #placeHelp{font-size:14px;line-height:1.3;padding:6px 8px;background:#000;color:#e8eee4}
+  #placeBox{position:relative;flex:1;min-height:0}
+  #pmap{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  #attrib{position:absolute;right:4px;bottom:4px;font-size:11px;background:rgba(0,0,0,.6);padding:2px 5px;border-radius:4px;max-width:70%}
+  #placeInfo{position:absolute;left:6px;top:6px;font-size:15px;font-weight:700;background:rgba(0,0,0,.7);padding:4px 8px;border-radius:6px}
+  .pctl{display:flex;gap:5px;padding:4px 6px;background:#000;align-items:center}
+  .pctl button{min-height:46px;padding:4px 6px;font-size:16px}
+  .pctl input[type=range]{flex:1;height:36px}
+  .arrow{display:inline-block}
+  .mute{color:#b8c4b2;font-size:15px;margin:4px 0}
+  .warn{color:#ff8a80;font-weight:800}
+</style>
+</head>
+<body>
+<div id="top"><span id="step">Pitch marking</span><span class="fix q0" id="fix">Not connected</span></div>
+<div id="cue" class="c-info"><div id="cueText">CONNECT</div><div id="cueSub">tap Menu, then Connect</div></div>
+<div id="mapBox"><canvas id="map" aria-label="Moving map of the pitch: your line ahead, painted lines in white"></canvas>
+  <div id="off"></div><div id="offNote"></div><div id="note"></div></div>
+<div id="bar">
+  <button id="btPrev" class="small">Back</button>
+  <button id="btRecord" class="go">Record peg A</button>
+  <button id="btPlace">Place on map</button>
+  <button id="btPeg">Peg here</button>
+  <button id="btNext">Next</button>
+  <button id="btMenu" class="small">Menu</button>
+</div>
+
+<div id="menu" role="dialog" aria-label="Menu">
+  <div class="row"><button id="btClose" class="go">Back to the map</button></div>
+
+  <h2>Rover link</h2>
+  <label>Address <input id="wsUrl" aria-label="WebSocket address" style="flex:1;min-width:0"></label>
+  <div class="row"><button id="btWs" class="go">Connect</button><button id="btBle">Bluetooth</button><button id="btCorr">Start corrections</button></div>
+  <p class="mute" id="link">Not connected.</p>
+
+  <h2>Setup</h2>
+  <div class="row">
+    <label>Length <input type="number" id="len" step="0.5" inputmode="decimal"></label>
+    <label>Width <input type="number" id="wid" step="0.5" inputmode="decimal"></label>
+    <label>In-goal <input type="number" id="goal" step="0.5" inputmode="decimal"></label>
+  </div>
+  <p class="mute">Push the paint wheel onto peg A (left end of the first try line), stand still, press Record. Then the same on peg C (right end).</p>
+  <p class="mute">Or place the pitch on a map: quicker for a new pitch, but only as close as the map (see below).</p>
+  <div class="row"><button id="btSaved">Use saved setup</button><button id="btRedo">Redo setup</button><button id="btPlace2">Place on map / adjust</button></div>
+  <p id="setupMsg" class="mute"></p>
+
+  <h2>Settings</h2>
+  <div class="row">
+    <label>Wheel ahead <input type="number" id="wheelFwd" step="1" aria-label="Paint wheel ahead of the antenna, cm"> cm</label>
+    <label>Wheel right <input type="number" id="wheelSide" step="1" aria-label="Paint wheel right of the antenna, cm"> cm</label>
+  </div>
+  <p class="mute">From the antenna to where the paint wheel touches the grass, facing the way the machine goes: ahead (+) or behind (-), right (+) or left (-). 0 and 0 if the box sits right over the wheel. Set it before the setup pegs. Or measure it on a peg:</p>
+  <div class="row"><button id="btCal1">Record 1</button><button id="btCal2">Record 2</button></div>
+  <p class="mute" id="calMsg">Calibrate: walk the wheel straight onto any peg, stand still, Record 1. Walk on, loop round, come back onto the same peg from the other side, Record 2.</p>
+  <div class="row" id="calDone" style="display:none"><button id="btCalSave" class="go">Save</button><button id="btCalAgain">Try again</button></div>
+  <label><input type="checkbox" id="auto" checked> Hands-free: pegs and lines move on by themselves</label>
+  <label><input type="checkbox" id="sound" checked> Beep and buzz at PUT DOWN NOW and LIFT NOW</label>
+  <label><input type="checkbox" id="simWalker"> Simulator: let the simulated walker press buttons</label>
+  <p class="mute" id="awake">Screen awake: starts when you press Connect.</p>
+  <h2>Satellite map (optional)</h2>
+  <label>Tile address <input id="tileUrl" type="url" placeholder="https://.../{z}/{x}/{y}.jpg?key=YOUR_KEY" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1;min-width:0"></label>
+  <label>Credit <input id="tileCredit" placeholder="the credit line the map provider asks for" style="flex:1;min-width:0"></label>
+  <p class="mute">No map source is built in, because none we checked clearly allows free use in an open project. Paste a tile address you are allowed to use, with {z}, {x} and {y} in it (a free key from Esri or MapTiler works: see the README), and the provider's credit line, which shows on the map. Both stay on this phone only. Without one, Place on map shows a plain 10 m grid with you on it.</p>
+</div>
+
+<div id="place" role="dialog" aria-label="Place the pitch on a map">
+  <div id="placeHelp"><b>Drag the pitch onto the grass, twist or use the slider to turn it, then Place.</b>
+    Satellite photos are usually 1 to 3 m out, so the pitch can land a metre or two from where it looks. Its shape is exact,
+    and marking again from the saved spot repeats to about 1 cm. Re-marking an old pitch? Use the two-peg setup on its old
+    corners, or stand on one corner and press Move to here.</div>
+  <div id="placeBox"><canvas id="pmap" aria-label="Map with the pitch on it"></canvas><div id="placeInfo"></div><div id="attrib"></div></div>
+  <div class="pctl"><button id="rotL1">-1&deg;</button><button id="rotL">-0.1&deg;</button>
+    <input type="range" id="rot" min="0" max="359.9" step="0.1" aria-label="Turn the pitch">
+    <button id="rotR">+0.1&deg;</button><button id="rotR1">+1&deg;</button></div>
+  <div class="pctl"><span>Nudge</span>
+    <button id="nU" aria-label="Move up the pitch"><span class="arrow">&uarr;</span></button>
+    <button id="nD" aria-label="Move down the pitch"><span class="arrow">&darr;</span></button>
+    <button id="nL" aria-label="Move to the pitch's left"><span class="arrow">&larr;</span></button>
+    <button id="nR" aria-label="Move to the pitch's right"><span class="arrow">&rarr;</span></button>
+    <button id="nStep" style="flex:0 0 5.2em">10 cm</button></div>
+  <div class="pctl"><button id="btSnap">Move to here</button><button id="btPlaceCancel">Cancel</button><button id="btPlaceOk" class="go" style="flex:2">Place pitch here</button></div>
+</div>
+
+<script src="pitch-layout.js"></script>
+<script src="guidance.js"></script>
+<script>
+"use strict";
+const SERVICE = "7aa4c24e-0000-468a-ae24-e8dd6aa3ac72";
+const NMEA_CH = "7aa4c24e-0001-468a-ae24-e8dd6aa3ac72";
+const RTCM_CH = "7aa4c24e-0002-468a-ae24-e8dd6aa3ac72";
+const STATUS_CH = "7aa4c24e-0003-468a-ae24-e8dd6aa3ac72";
+const FIX_TEXT = {0: "No position", 1: "GPS only", 2: "DGPS", 4: "RTK FIXED", 5: "RTK float"};
+const SAVE_KEY = "pitchRtkSetup", WHEEL_KEY = "pitchRtkWheel", WS_KEY = "pitchRtkWs";
+const AHEAD_M = 12;          // the map shows about this far ahead of the wheel
+const $ = id => document.getElementById(id);
+const G = window.PitchGuidance, PL = window.PitchLayout;
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+};
+
+/* the rover serves this page, so its WebSocket is on the same host; the box can override it */
+const local = /^(localhost|127\.0\.0\.1|\[::1\]|)$/.test(location.hostname);
+$("wsUrl").value = store.get(WS_KEY) || (location.protocol === "https:" ? "wss://" : "ws://") + (location.host || "localhost:8765") + "/rover";
+$("wsUrl").onchange = () => store.set(WS_KEY, $("wsUrl").value.trim() || null);
+$("simWalker").checked = local;
+// the antenna-to-wheel offset, metres: {fwd, side}. Older saves hold a single number, the forward part.
+const savedWheel = (v => typeof v === "number" ? {fwd: v, side: 0} : v && typeof v === "object" ? v : {fwd: 0, side: 0})(store.get(WHEEL_KEY));
+$("wheelFwd").value = Math.round((savedWheel.fwd || 0) * 100); $("wheelSide").value = Math.round((savedWheel.side || 0) * 100);
+
+/* ---- the job: pitch size, steps and the guidance session ---- */
+let size = Object.assign({}, PL.UNION), session = null, last = null, geoms = [], lineSteps = [];
+function newSession(keepFrame) {
+  const frame = keepFrame && session && session.frame ? (session.frame.placed ? {placed: session.frame.placed} : {pegs: session.frame.pegs}) : null;
+  const old = session;
+  session = new G.Session({steps: PL.rugbyUnion(size), setup: PL.defaultSetup(size), auto: $("auto").checked,
+                           wheelOffset: wheelOffset().fwd, wheelSide: wheelOffset().side, frame});
+  if (old) session.carryFrom(old);   // keep the direction of travel, or the wheel offset is lost until you move
+  geoms = session.steps.map(st => st.kind === "line" ? G.lineGeom(st) : null);
+  lineSteps = session.steps.map((st, i) => i).filter(i => geoms[i]);
+}
+function wheelOffset() {
+  const m = id => { const v = parseFloat($(id).value); return isFinite(v) ? Math.max(-200, Math.min(200, v)) / 100 : 0; };
+  return {fwd: m("wheelFwd"), side: m("wheelSide")};
+}
+function offsetText() {
+  const w = wheelOffset(), cm = v => Math.round(Math.abs(v) * 100) + " cm";
+  const parts = [];
+  if (w.fwd) parts.push(cm(w.fwd) + (w.fwd > 0 ? " fwd" : " back"));
+  if (w.side) parts.push(cm(w.side) + (w.side > 0 ? " right" : " left"));
+  return parts.length ? "offset " + parts.join(", ") : "";
+}
+for (const k of ["len", "wid", "goal"]) {
+  $(k).value = size[k];
+  // keep the recorded pegs: the frame is worked out again against the new width, and warns if it no longer fits
+  $(k).onchange = () => { const v = parseFloat($(k).value); if (v > 0) size[k] = v; newSession(true); update(); };
+}
+$("wheelFwd").onchange = $("wheelSide").onchange = () => {
+  const w = wheelOffset();
+  session.wheelOffset = w.fwd; session.wheelSide = w.side; store.set(WHEEL_KEY, w); update();
+};
+
+/* calibrate the offset on a peg (the maths is solveOffset in guidance.js) */
+let calResult = null;
+function calSay(text) { $("calMsg").textContent = text; }
+$("btCal1").onclick = () => {
+  session.calReset(); calResult = null; $("calDone").style.display = "none";
+  const r = session.calRecord(now());
+  calSay(r.ok ? r.msg + "." : r.msg + ", then Record 1.");
+};
+$("btCal2").onclick = () => {
+  if (session.cal.length !== 1) return calSay("Record 1 first.");
+  const r = session.calRecord(now());
+  if (!r.ok) return calSay(r.msg + ", then Record 2.");
+  calResult = r;
+  const cm = v => Math.round(Math.abs(v) * 100) + " cm";
+  let text = r.fwd == null ? "" : "Wheel " + cm(r.fwd) + (r.fwd >= 0 ? " ahead" : " behind") + ", " + cm(r.right) + (r.right >= 0 ? " right" : " left") +
+    " of the antenna. Turned " + Math.round(r.turn) + " degrees between the records (aim for 180), held still to " + Math.max(1, Math.round(r.spread * 100)) + " cm.";
+  if (r.problems.length) text += " " + r.problems.join(". ") + ". Try again.";
+  calSay(text);
+  $("calDone").style.display = "";
+  $("btCalSave").style.display = r.good ? "" : "none";
+};
+$("btCalSave").onclick = () => {
+  if (!calResult || !calResult.good) return;
+  $("wheelFwd").value = Math.round(calResult.fwd * 100); $("wheelSide").value = Math.round(calResult.right * 100);
+  $("wheelFwd").onchange();
+  calSay("Saved: " + offsetText() + ". Redo the setup pegs if they were recorded with the old offset.");
+  $("calDone").style.display = "none"; session.calReset(); calResult = null;
+};
+$("btCalAgain").onclick = () => { session.calReset(); calResult = null; $("calDone").style.display = "none"; calSay("Start again: wheel straight onto the peg, stand still, Record 1."); };
+$("auto").onchange = () => { session.auto = $("auto").checked; };
+newSession(false);
+
+/* ---- buttons ---- */
+const now = () => Date.now();
+let noteTimer = 0;
+function note(text) {
+  $("note").textContent = text; $("note").style.display = text ? "block" : "none";
+  clearTimeout(noteTimer); if (text) noteTimer = setTimeout(() => note(""), 4000);
+}
+function record() {
+  const r = session.record(now());
+  note(r.msg);
+  if (session.frame) {
+    store.set(SAVE_KEY, {size, pegs: session.frame.pegs});
+    if (!session.frame.ok) openMenu(true);   // the pegs do not fit the plan: show why
+  }
+  update();
+}
+$("btRecord").onclick = record;
+$("btRedo").onclick = () => { session.resetSetup(); note(""); update(); };
+$("btSaved").onclick = () => {
+  const s = store.get(SAVE_KEY);
+  if (!s) { note("No saved setup on this phone."); return; }
+  size = s.size; for (const k of ["len", "wid", "goal"]) $(k).value = size[k];
+  newSession(false); session.useFrame(s.placed ? {placed: s.placed} : {pegs: s.pegs}); note("Using the saved setup."); update();
+};
+$("btNext").onclick = () => { session.next(); update(); };
+$("btPrev").onclick = () => { session.prev(); update(); };
+$("btPeg").onclick = () => { note(session.markPeg(now()).msg); update(); };
+function openMenu(on) { $("menu").classList.toggle("open", on); if (!on) update(); }
+$("btMenu").onclick = () => openMenu(true);
+$("btClose").onclick = () => openMenu(false);
+
+/* ---- simulator only: the walker asks for buttons, and gets the screen ---- */
+function simMessage(text) {
+  let m; try { m = JSON.parse(text); } catch (e) { return; }
+  if (!$("simWalker").checked || !m.walker) return;
+  if (m.walker === "record" && !session.frame) record();
+  // "next" for a step already left (hands-free moved on by itself) is ignored, so nothing is skipped
+  if (m.walker === "next" && (m.step == null || m.step === session.index)) { session.next(); update(); }
+}
+function sendScreen(sc) {
+  if ($("simWalker").checked && wsLink && wsLink.readyState === 1) wsLink.send(JSON.stringify({screen: sc}));
+}
+
+/* ---- sound and buzz at the moments that matter; the audio needs a tap to start (Connect) ---- */
+let audio = null;
+function startAudio() {
+  try { if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === "suspended") audio.resume(); } catch (e) { audio = null; }
+}
+function beep(freq, times) {
+  if (!audio || !$("sound").checked) return;
+  for (let i = 0; i < times; i++) {
+    const t = audio.currentTime + i * 0.18, o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; o.type = "square";
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.15);
+  }
+}
+function buzz(pattern) {
+  if (!$("sound").checked || !navigator.vibrate) return;
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;   // phones only buzz after a tap
+  try { navigator.vibrate(pattern); } catch (e) {}
+}
+let lastCue = "";
+function alertOn(cls) {
+  if (cls === lastCue) return;
+  lastCue = cls;
+  if (cls === "c-down-now") { beep(1200, 1); buzz(200); }
+  else if (cls === "c-lift-now" || cls === "c-no-fix-lift") { beep(700, 2); buzz([120, 80, 120]); }
+}
+
+/* ---- keep the screen on: the Wake Lock API where there is one (it needs https or localhost),
+   otherwise a tiny muted video playing in a loop, which most phones treat as "something is playing".
+   Not tried on a real iPhone yet: if the screen still goes off, set Auto-Lock to Never. ---- */
+let wake = null, wakeVideo = null;
+async function keepAwake() {
+  if ("wakeLock" in navigator && window.isSecureContext) {
+    try {
+      wake = await navigator.wakeLock.request("screen");
+      wake.addEventListener("release", () => { wake = null; });
+      $("awake").textContent = "Screen awake: wake lock on.";
+      return;
+    } catch (e) { /* fall through to the video */ }
+  }
+  try {
+    if (!wakeVideo) {
+      const c = document.createElement("canvas"); c.width = c.height = 2;
+      const cx = c.getContext("2d"); cx.fillRect(0, 0, 2, 2);
+      wakeVideo = document.createElement("video");
+      wakeVideo.muted = true; wakeVideo.loop = true; wakeVideo.setAttribute("playsinline", ""); wakeVideo.setAttribute("muted", "");
+      wakeVideo.style.cssText = "position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;left:0;top:0";
+      wakeVideo.srcObject = c.captureStream(1);
+      document.body.appendChild(wakeVideo);
+      setInterval(() => { cx.fillStyle = cx.fillStyle === "#000000" ? "#010101" : "#000000"; cx.fillRect(0, 0, 2, 2); }, 1000);
+    }
+    await wakeVideo.play();
+    $("awake").textContent = "Screen awake: no wake lock here (it needs https), using a muted video instead. Untested on iPhone: if the screen goes off, set Auto-Lock to Never.";
+  } catch (e) {
+    $("awake").innerHTML = "<span class='warn'>Screen awake: not available. Set the phone's Auto-Lock to Never.</span>";
+  }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && (wake === null && link)) keepAwake(); });
+
+/* ---- every new position: work out the screen once, then draw it ---- */
+function onText(text) { session.feed(text, now()); update(); }
+setInterval(() => {   // grey out at once if the rover goes quiet
+  const p = session.reader.pos;
+  if (p && now() - p.t > G.STALE_MS) update();
+}, 250);
+
+const cmText = m => Math.round(Math.abs(m) * 100) + " cm";
+function update() {
+  const sc = last = session.screen(now());
+  sendScreen(sc);
+  const q = session.reader.pos && sc.fresh ? sc.q : 0, setup = sc.mode === "setup";
+  const badSetup = session.frame && !session.frame.ok;
+  $("fix").textContent = !link ? (wasLinked ? "LINK LOST" : "Not connected") : badSetup ? "CHECK SETUP" : (FIX_TEXT[q] || "Quality " + q);
+  $("fix").className = "fix " + ((link && badSetup) || (!link && wasLinked) ? "bad" : "q" + (link ? q : 0));
+
+  // the one big cue
+  // before the first connection: CONNECT. A link lost later keeps the guidance's own cue (LIFT NOW if painting)
+  let cue = sc.cue || {state: "info", text: "", sub: ""};
+  if (!link && !wasLinked) cue = {state: "info", text: "CONNECT", sub: "tap Menu, then Connect"};
+  else if (!link) cue = Object.assign({}, cue, {sub: "ROVER LINK LOST" + (cue.sub ? ": " + cue.sub : "")});
+  let cls = "c-" + cue.state;
+  if (cue.state === "no-fix" && cue.text === "LIFT NOW") cls = "c-no-fix-lift";
+  $("cue").className = cls;
+  $("cueText").textContent = cue.text;
+  $("cueSub").textContent = cue.sub || "";
+  alertOn(cls);
+
+  // top bar: where in the job
+  if (setup) $("step").textContent = "Setup: peg " + sc.setupName;
+  else {
+    const n = lineSteps.indexOf(sc.step);
+    $("step").textContent = (n >= 0 ? "Line " + (n + 1) + "/" + lineSteps.length + ": " : sc.kind === "peg" ? "Pegs: " : "") + sc.title;
+  }
+  // small secondary number: how far the wheel is off the line
+  const marking = sc.mode === "line" && sc.phase !== "approach" && sc.off != null && sc.ok;
+  $("off").style.display = marking ? "" : "none";
+  if (marking) $("off").textContent = Math.abs(sc.off) < 0.005 ? "on line" : cmText(sc.off) + (sc.off > 0 ? " right" : " left");
+  const ot = setup ? "" : offsetText();   // the antenna-to-wheel offset in use
+  $("offNote").style.display = ot ? "block" : "none"; $("offNote").textContent = ot;
+
+  // buttons: Record during setup, otherwise small manual ones (hands-free needs none)
+  $("btRecord").style.display = $("btPlace").style.display = setup ? "" : "none";
+  $("btRecord").textContent = "Record peg " + (setup ? sc.setupName : "");
+  $("btPeg").style.display = !setup && sc.kind === "peg" && !$("auto").checked ? "" : "none";
+  $("btPrev").style.display = $("btNext").style.display = setup ? "none" : "";
+
+  let msg = "";
+  if (session.frame && session.frame.placed) {
+    msg = "Placed on the map, facing " + session.frame.headingDeg.toFixed(1) + " degrees. It sits as close as the map photo: usually within 1 to 3 m. Stand on a corner and use Place on map, Move to here, to pin it down.";
+  } else if (session.frame) {
+    const f = session.frame;
+    msg = "Pegs " + f.measured.toFixed(3) + " m apart, plan says " + f.expected.toFixed(3) + " m (" + (f.diff >= 0 ? "+" : "") + (f.diff * 100).toFixed(1) + " cm).";
+    if (!f.ok) msg = "<span class='warn'>Check the pegs: more than " + G.SETUP_TOL * 100 + " cm out. " + msg + " Redo the setup, or check the width.</span>";
+  } else msg = "Not set up yet: " + session.recorded.length + " of 2 pegs recorded.";
+  $("setupMsg").innerHTML = msg;
+  $("btSaved").style.display = store.get(SAVE_KEY) ? "" : "none";
+  want();
+}
+
+/* ---- the map: heading-up, the wheel near the bottom, about 12 m ahead ---- */
+const cv = $("map"), ctx = cv.getContext("2d");
+let wanted = false, lastPos = null, lastHeading = 0;
+function want() { if (!wanted) { wanted = true; requestAnimationFrame(draw); } }
+window.addEventListener("resize", want);
+
+function draw() {
+  wanted = false;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#14361b"; ctx.fillRect(0, 0, W, H);
+  const sc = last;
+  if (!sc) return;
+  if (sc.mode === "setup" || !session.frame) {
+    whole({x: 10, y: 10, w: W - 20, h: H - 20}, sc, true);
+    return;
+  }
+  if (sc.pos) { lastPos = sc.pos; if (sc.heading != null) lastHeading = sc.heading; }
+  else if (sc.mode === "direction" && sc.antennaPos) lastPos = sc.antennaPos;   // grey marker until the wheel is known
+  const me = lastPos;
+  if (!me) { whole({x: 10, y: 10, w: W - 20, h: H - 20}, sc, false); return; }
+  const cx = W / 2, cy = H * 0.74, k = (cy - 8) / AHEAD_M;
+  const h = lastHeading * Math.PI / 180, sh = Math.sin(h), ch = Math.cos(h);
+  // pitch metres to the screen: forward is up, the person's right is right
+  const S = p => { const dx = p[0] - me[0], dy = p[1] - me[1]; return [cx + (dx * ch - dy * sh) * k, cy - (dx * sh + dy * ch) * k]; };
+  const seg = (a, b, colour, w, dash) => {
+    const p = S(a), q = S(b);
+    ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
+    ctx.strokeStyle = colour; ctx.lineWidth = w; ctx.setLineDash(dash || []); ctx.stroke();
+  };
+  ctx.lineCap = "round";
+  const at = (g, d) => [g.a[0] + g.ux * d, g.a[1] + g.uy * d];
+  // every line, faint; the line being marked now, bold
+  geoms.forEach((g, i) => {
+    if (!g || i === sc.step) return;
+    for (const [a, b] of g.runs) seg(at(g, a), at(g, b), "rgba(255,255,255,.28)", Math.max(2, 0.1 * k));
+  });
+  const g = geoms[sc.step];
+  if (g) {
+    seg(g.a, g.b, "rgba(255,212,0,.45)", 2, [6, 8]);                       // the line itself, gaps too
+    for (const [a, b] of g.runs) seg(at(g, a), at(g, b), "#ffd400", Math.max(10, 0.3 * k));   // where paint goes
+  }
+  // what has been painted: solid white, as wide as the bold line, so a done part reads white
+  ctx.setLineDash([]); ctx.strokeStyle = "#fff"; ctx.lineWidth = Math.max(10, 0.3 * k);
+  const tr = session.trail, far = (AHEAD_M + 6) * (AHEAD_M + 6);
+  ctx.beginPath();
+  let open = false;
+  for (let i = 0; i < tr.length; i++) {
+    const p = tr[i], prev = tr[i - 1];
+    const near = (p[0] - me[0]) ** 2 + (p[1] - me[1]) ** 2 < far;
+    const brk = !prev || prev[2] !== p[2] || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 0.5;
+    if (!near) { open = false; continue; }
+    const s = S(p);
+    if (brk || !open) ctx.moveTo(s[0], s[1]); else ctx.lineTo(s[0], s[1]);
+    open = true;
+  }
+  ctx.stroke();
+  // pegs: to do (hollow), done (white); the one to go to now, a big ring
+  session.steps.forEach((st, i) => (st.pts || []).forEach(([, p], j) => {
+    const s = S(p), done = session.marked[i + "." + j];
+    ctx.beginPath(); ctx.arc(s[0], s[1], 7, 0, 7);
+    ctx.fillStyle = done ? "#fff" : "rgba(0,0,0,.3)"; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
+  }));
+  if (sc.target) {
+    const s = S(sc.target);
+    seg(me, sc.target, "rgba(255,212,0,.8)", 3, [8, 8]);
+    ctx.setLineDash([]); ctx.beginPath(); ctx.arc(s[0], s[1], 16, 0, 7); ctx.lineWidth = 5; ctx.strokeStyle = "#ffd400"; ctx.stroke();
+  }
+  // the machine: a wheel on the paint point, pointing the way it goes
+  const live = sc.ok && sc.pos;
+  ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(cx, cy - 34); ctx.lineTo(cx - 16, cy - 8); ctx.lineTo(cx + 16, cy - 8); ctx.closePath();
+  ctx.fillStyle = live ? "#29b6f6" : "#9e9e9e"; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, 10, 0, 7); ctx.fillStyle = sc.cue && G.WHEEL_DOWN.includes(sc.cue.state) ? "#fff" : live ? "#29b6f6" : "#9e9e9e";
+  ctx.fill(); ctx.stroke();
+  // a whole-pitch overview in the corner
+  const iw = Math.min(W * 0.3, 150), ih = iw * (size.len + 2 * size.goal + 8) / (size.wid + 8);
+  whole({x: W - iw - 8, y: 8, w: iw, h: Math.min(ih, H * 0.45)}, sc, false, true);
+}
+
+/* the whole pitch, first try line at the bottom: the overview inset, and the setup view */
+function whole(r, sc, big, inset) {
+  const s = size, pad = 4, x0 = -pad, y0 = -s.goal - pad, ww = s.wid + 2 * pad, hh = s.len + 2 * s.goal + 2 * pad;
+  const k = Math.min(r.w / ww, r.h / hh), ox = r.x + (r.w - ww * k) / 2, oy = r.y + (r.h + hh * k) / 2;
+  const S = p => [ox + (p[0] - x0) * k, oy - (p[1] - y0) * k];
+  if (inset) { ctx.fillStyle = "rgba(0,0,0,.65)"; ctx.fillRect(ox - 4, oy - hh * k - 4, ww * k + 8, hh * k + 8); }
+  ctx.setLineDash([]); ctx.lineCap = "round";
+  const line = (a, b, colour, w) => { const p = S(a), q = S(b); ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.strokeStyle = colour; ctx.lineWidth = w; ctx.stroke(); };
+  geoms.forEach((g, i) => {
+    if (!g) return;
+    const cur = sc && sc.step === i && sc.mode !== "setup", done = sc && i < sc.step && sc.mode !== "setup";
+    for (const [a, b] of g.runs) line([g.a[0] + g.ux * a, g.a[1] + g.uy * a], [g.a[0] + g.ux * b, g.a[1] + g.uy * b],
+      cur ? "#ffd400" : done ? "#fff" : "rgba(255,255,255,.35)", cur ? 3 : done ? 2 : 1);
+  });
+  const dot = (p, rad, fill) => { const q = S(p); ctx.beginPath(); ctx.arc(q[0], q[1], rad, 0, 7); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#000"; ctx.stroke(); };
+  if (big) {
+    session.setup.forEach((sp, i) => {
+      const next = sc && sc.mode === "setup" && sc.setupIdx === i;
+      dot(sp.pt, next ? 14 : 9, next ? "#ffd400" : i < session.recorded.length ? "#fff" : "rgba(255,255,255,.4)");
+      const q = S(sp.pt);
+      ctx.fillStyle = "#fff"; ctx.font = "800 22px system-ui,sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("peg " + sp.name, q[0], q[1] + 40);
+    });
+  }
+  if (sc && sc.pos) dot(sc.pos, inset ? 5 : 8, "#29b6f6");
+}
+
+/* ---- placing the pitch on a map (instead of, or to adjust, the two-peg setup) ----
+   A small canvas map of our own: web mercator tiles if a tile address is set, a 10 m grid if
+   not (or if the tiles do not load). The maths for the pitch itself is in guidance.js. */
+const TILE_KEY = "pitchRtkTiles", TILE = 256, MAX_TILE_Z = 19;
+const tiles = store.get(TILE_KEY) || {url: "", credit: ""};
+$("tileUrl").value = tiles.url; $("tileCredit").value = tiles.credit;
+$("tileUrl").onchange = $("tileCredit").onchange = () => {
+  tiles.url = $("tileUrl").value.trim(); tiles.credit = $("tileCredit").value.trim(); store.set(TILE_KEY, tiles); tileCache.clear();
+};
+const pcv = $("pmap"), pctx = pcv.getContext("2d"), tileCache = new Map();
+const P = {view: null, pl: null, ptrs: new Map(), mode: null, start: null, step: 0.1};
+const pitchCentre = () => [size.wid / 2, size.len / 2];
+const merc = (ll, z) => { const n = TILE * 2 ** z, s = Math.sin(ll.lat * Math.PI / 180);
+  return [(ll.lon + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n]; };
+const unmerc = (x, y, z) => { const n = TILE * 2 ** z;
+  return {lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, lon: x / n * 360 - 180}; };
+const mPerPx = () => 156543.034 * Math.cos(P.view.lat * Math.PI / 180) / 2 ** P.view.z;
+function toScreen(ll) {
+  const c = merc(P.view, P.view.z), q = merc(ll, P.view.z);
+  return [q[0] - c[0] + pcv.clientWidth / 2, q[1] - c[1] + pcv.clientHeight / 2];
+}
+function fromScreen(x, y) {
+  const c = merc(P.view, P.view.z);
+  return unmerc(x - pcv.clientWidth / 2 + c[0], y - pcv.clientHeight / 2 + c[1], P.view.z);
+}
+function livePos() { const p = session.reader.pos; return p && p.lat != null && now() - p.t <= 2000 ? p : null; }
+
+async function openPlace() {
+  startAudio();
+  // start from the current setup if there is one, else the rover, else the phone (https only)
+  let centre = null;
+  if (session.frame) { P.pl = session.placement(); centre = G.placeFrame(P.pl).toLL(pitchCentre()); }
+  else {
+    centre = livePos();
+    if (!centre && navigator.geolocation && window.isSecureContext) {
+      centre = await new Promise(res => navigator.geolocation.getCurrentPosition(
+        g => res({lat: g.coords.latitude, lon: g.coords.longitude, alt: 0}), () => res(null), {timeout: 8000, maximumAge: 60000}));
+    }
+    if (centre) {
+      // pitch centre on the map centre, facing north to start with
+      const c = pitchCentre();
+      P.pl = {origin: G.offsetLL(Object.assign({alt: 0}, centre), -c[0], -c[1]), heading: 0};
+    } else P.pl = null;
+  }
+  P.view = centre ? {lat: centre.lat, lon: centre.lon, z: 18} : {lat: 52, lon: -2, z: 18};
+  $("place").classList.add("open");
+  placeDraw();
+}
+function closePlace() { $("place").classList.remove("open"); update(); }
+$("btPlace").onclick = $("btPlace2").onclick = () => { openMenu(false); openPlace(); };
+$("btPlaceCancel").onclick = closePlace;
+$("btPlaceOk").onclick = () => {
+  if (!P.pl) return;
+  session.usePlacement(P.pl);
+  store.set(SAVE_KEY, {size, placed: session.placement()});
+  note("Pitch placed. It is as close as the map: check a corner if it matters.");
+  closePlace();
+};
+const turn = d => { if (P.pl) { P.pl = G.rotatePlacement(P.pl, d, pitchCentre()); placeDraw(); } };
+$("rotL1").onclick = () => turn(-1); $("rotL").onclick = () => turn(-0.1);
+$("rotR").onclick = () => turn(0.1); $("rotR1").onclick = () => turn(1);
+$("rot").oninput = () => turn(parseFloat($("rot").value) - P.pl.heading);
+const STEPS = [0.01, 0.1, 1];
+$("nStep").onclick = () => { P.step = STEPS[(STEPS.indexOf(P.step) + 1) % STEPS.length]; placeDraw(); };
+const nudge = (dx, dy) => { if (P.pl) { P.pl = G.movePlacement(P.pl, dx * P.step, dy * P.step); placeDraw(); } };
+$("nU").onclick = () => nudge(0, 1); $("nD").onclick = () => nudge(0, -1);
+$("nL").onclick = () => nudge(-1, 0); $("nR").onclick = () => nudge(1, 0);
+/* the check: stand the wheel on a real corner (an old peg, say) and move the pitch so that corner is here */
+function check() { return P.pl ? session.checkPlacement(P.pl, now()) : null; }   // the maths is in guidance.js
+$("btSnap").onclick = () => {
+  if (!P.pl) return note("Put a pitch on the map first.");
+  const r = session.snapPlacement(P.pl, now());
+  if (r.ok) P.pl = r.placement;
+  note(r.msg + ".");
+  placeDraw();
+};
+
+/* dragging: one finger on the pitch moves it, on the ring turns it, elsewhere pans; two fingers zoom and twist */
+function pitchAt(x, y) {
+  if (!P.pl) return null;
+  return G.placeFrame(P.pl).toPitch(fromScreen(x, y));
+}
+function ringPt() { return [size.wid / 2, size.len + size.goal + 6]; }
+const evXY = e => { const r = pcv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+pcv.addEventListener("pointerdown", e => {
+  pcv.setPointerCapture(e.pointerId);
+  P.ptrs.set(e.pointerId, evXY(e));
+  if (P.ptrs.size === 1) {
+    const [x, y] = evXY(e), q = pitchAt(x, y);
+    const ring = P.pl ? toScreen(G.placeFrame(P.pl).toLL(ringPt())) : null;
+    if (ring && Math.hypot(ring[0] - x, ring[1] - y) < 30) P.mode = "turn";
+    else if (q && q[0] > -4 && q[0] < size.wid + 4 && q[1] > -size.goal - 4 && q[1] < size.len + size.goal + 4) P.mode = "move";
+    else P.mode = "pan";
+  } else if (P.ptrs.size === 2) {
+    const [a, b] = [...P.ptrs.values()];
+    P.mode = "pinch";
+    P.start = {d: Math.hypot(b[0] - a[0], b[1] - a[1]), ang: Math.atan2(b[1] - a[1], b[0] - a[0]), z: P.view.z, pl: P.pl};
+  }
+});
+pcv.addEventListener("pointermove", e => {
+  if (!P.ptrs.has(e.pointerId)) return;
+  const old = P.ptrs.get(e.pointerId), cur = evXY(e);
+  P.ptrs.set(e.pointerId, cur);
+  const dx = cur[0] - old[0], dy = cur[1] - old[1], m = mPerPx();
+  if (P.mode === "move" && P.pl) {
+    P.pl = {origin: G.offsetLL(P.pl.origin, dx * m, -dy * m), heading: P.pl.heading};
+  } else if (P.mode === "pan") {
+    P.view = Object.assign(G.offsetLL(Object.assign({alt: 0}, P.view), -dx * m, dy * m), {z: P.view.z});
+  } else if (P.mode === "turn" && P.pl) {
+    const c = toScreen(G.placeFrame(P.pl).toLL(pitchCentre()));
+    const want = (Math.atan2(cur[0] - c[0], c[1] - cur[1]) * 180 / Math.PI + 360) % 360;
+    P.pl = G.rotatePlacement(P.pl, want - P.pl.heading, pitchCentre());
+  } else if (P.mode === "pinch" && P.ptrs.size === 2) {
+    const [a, b] = [...P.ptrs.values()];
+    P.view.z = Math.max(14, Math.min(22, P.start.z + Math.log2(Math.hypot(b[0] - a[0], b[1] - a[1]) / P.start.d)));
+    if (P.start.pl) {
+      const twist = (Math.atan2(b[1] - a[1], b[0] - a[0]) - P.start.ang) * 180 / Math.PI;
+      P.pl = G.rotatePlacement(P.start.pl, twist, pitchCentre());
+    }
+  }
+  placeDraw();
+});
+const ptrUp = e => { P.ptrs.delete(e.pointerId); if (P.ptrs.size < 2 && P.mode === "pinch") P.mode = null; if (!P.ptrs.size) P.mode = null; };
+pcv.addEventListener("pointerup", ptrUp);
+pcv.addEventListener("pointercancel", ptrUp);
+pcv.addEventListener("wheel", e => { e.preventDefault(); P.view.z = Math.max(14, Math.min(22, P.view.z - e.deltaY / 400)); placeDraw(); }, {passive: false});
+
+let placeWanted = false;
+function placeDraw() { if (!placeWanted) { placeWanted = true; requestAnimationFrame(placePaint); } }
+setInterval(() => { if ($("place").classList.contains("open")) placeDraw(); }, 500);   // live position, tiles arriving
+function placePaint() {
+  placeWanted = false;
+  if (!P.view) return;
+  const dpr = window.devicePixelRatio || 1, W = pcv.clientWidth, H = pcv.clientHeight;
+  if (pcv.width !== Math.round(W * dpr) || pcv.height !== Math.round(H * dpr)) { pcv.width = Math.round(W * dpr); pcv.height = Math.round(H * dpr); }
+  const c = pctx;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = "#1d3a22"; c.fillRect(0, 0, W, H);
+  const shown = drawTiles(c, W, H);
+  if (!shown) drawGrid(c, W, H);
+  $("attrib").textContent = shown ? (tiles.credit || "Add the map's credit line in Menu") : tiles.url ? "Map tiles did not load: 10 m grid" : "No map set: 10 m grid";
+  if (P.pl) {
+    const f = G.placeFrame(P.pl), S = q => toScreen(f.toLL(q));
+    const poly = [[0, -size.goal], [size.wid, -size.goal], [size.wid, size.len + size.goal], [0, size.len + size.goal]].map(S);
+    c.beginPath(); poly.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath();
+    c.fillStyle = "rgba(255,255,255,.12)"; c.fill();
+    c.lineCap = "round"; c.strokeStyle = "#fff"; c.lineWidth = 2;
+    for (const g of geoms) if (g) for (const [a, b] of g.runs) {
+      const p = S([g.a[0] + g.ux * a, g.a[1] + g.uy * a]), q = S([g.a[0] + g.ux * b, g.a[1] + g.uy * b]);
+      c.beginPath(); c.moveTo(p[0], p[1]); c.lineTo(q[0], q[1]); c.stroke();
+    }
+    // the turn ring, out past the far dead-ball line, and the setup pegs named
+    const ctr = S(pitchCentre()), ring = S(ringPt());
+    c.setLineDash([6, 6]); c.beginPath(); c.moveTo(ctr[0], ctr[1]); c.lineTo(ring[0], ring[1]); c.strokeStyle = "#ffd400"; c.stroke(); c.setLineDash([]);
+    c.beginPath(); c.arc(ring[0], ring[1], 16, 0, 7); c.fillStyle = "#ffd400"; c.fill();
+    c.fillStyle = "#000"; c.font = "800 15px system-ui,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("\u21bb", ring[0], ring[1] + 1);
+    c.fillStyle = "#ffd400"; c.font = "800 16px system-ui,sans-serif";
+    for (const sp of session.setup) { const q = S(sp.pt); c.beginPath(); c.arc(q[0], q[1], 5, 0, 7); c.fill(); c.fillText(sp.name, q[0], q[1] + 16); }
+    $("rot").value = P.pl.heading.toFixed(1);
+    // the nudge arrows point the way the pitch will move on this north-up map
+    for (const id of ["nU", "nR", "nD", "nL"]) $(id).firstChild.style.transform = "rotate(" + P.pl.heading + "deg)";
+  }
+  const me = livePos();
+  if (me) { const q = toScreen(me); c.beginPath(); c.arc(q[0], q[1], 8, 0, 7); c.fillStyle = me.q === G.RTK_FIXED ? "#29b6f6" : "#ffb300"; c.fill(); c.lineWidth = 3; c.strokeStyle = "#000"; c.stroke(); }
+  const chk = check(), n = chk && chk.ok ? chk.nearest : null;
+  $("placeInfo").textContent = !P.pl ? "No position yet: connect the rover first" :
+    "Facing " + P.pl.heading.toFixed(1) + "\u00b0 \u00b7 nudge " + (P.step < 1 ? P.step * 100 + " cm" : "1 m") +
+    (n ? " \u00b7 " + (n.name ? "peg " + n.name : "nearest peg") + " " + (n.dist < 1 ? Math.round(n.dist * 100) + " cm" : n.dist.toFixed(1) + " m") + " from you" : chk && chk.msg !== "Wait for RTK fix" ? " · " + chk.msg : "");
+  $("nStep").textContent = P.step < 1 ? P.step * 100 + " cm" : "1 m";
+  $("btPlaceOk").disabled = !P.pl;
+}
+function drawTiles(c, W, H) {
+  if (!tiles.url) return false;
+  const z = Math.min(MAX_TILE_Z, Math.round(P.view.z)), k = 2 ** (P.view.z - z), n = 2 ** z;
+  const ctr = merc(P.view, z), tsz = TILE * k;
+  const x0 = Math.floor((ctr[0] - W / 2 / k) / TILE), x1 = Math.floor((ctr[0] + W / 2 / k) / TILE);
+  const y0 = Math.floor((ctr[1] - H / 2 / k) / TILE), y1 = Math.floor((ctr[1] + H / 2 / k) / TILE);
+  let any = false;
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+    if (y < 0 || y >= n) continue;
+    const xx = ((x % n) + n) % n, key = z + "/" + xx + "/" + y;
+    let t = tileCache.get(key);
+    if (!t) {
+      t = new Image();
+      t.onload = placeDraw; t.onerror = () => { t.bad = true; placeDraw(); };
+      t.src = tiles.url.replace("{z}", z).replace("{x}", xx).replace("{y}", y);
+      tileCache.set(key, t);
+      if (tileCache.size > 400) tileCache.delete(tileCache.keys().next().value);
+    }
+    if (t.complete && !t.bad && t.naturalWidth) {
+      c.drawImage(t, W / 2 + (x * TILE - ctr[0]) * k, H / 2 + (y * TILE - ctr[1]) * k, tsz + 0.5, tsz + 0.5);
+      any = true;
+    }
+  }
+  return any;
+}
+function drawGrid(c, W, H) {
+  // 10 m squares, north up, round the map centre
+  const m = mPerPx(), step = 10 / m;
+  c.strokeStyle = "rgba(255,255,255,.18)"; c.lineWidth = 1;
+  for (let x = W / 2 % step; x < W; x += step) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); }
+  for (let y = H / 2 % step; y < H; y += step) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
+  c.fillStyle = "rgba(255,255,255,.7)"; c.font = "700 13px system-ui,sans-serif"; c.textAlign = "left"; c.fillText("N \u2191", 8, H - 10);
+}
+window.addEventListener("resize", placeDraw);
+
+/* ---- transports, as in the test page (index.html): one rover link at a time ---- */
+let link = null, wsLink = null, writeRtcm = null, mtu = 23, wasLinked = false;
+function linkText(t) { $("link").textContent = t; }
+function newLink(close) {
+  if (link) { const old = link; link = null; old.close(); }
+  writeRtcm = null; wsLink = null; session.reader.buf = ""; session.reader.pos = null;
+  link = {close};
+  return link;
+}
+// a lost link is a lost fix: drop the position at once, so a wheel that was down gets LIFT NOW
+function linkDown(me, text) { if (link !== me) return; link = null; writeRtcm = null; wsLink = null; session.reader.pos = null; linkText(text); update(); }
+function handleStatus(dv) { if (dv.byteLength >= 14) { const m = dv.getUint16(10, true); mtu = m === 0 ? 4096 : m; } }
+
+$("btWs").onclick = () => {
+  startAudio(); keepAwake();
+  let ws;
+  try { ws = new WebSocket($("wsUrl").value.trim()); } catch (e) { linkText("Bad address: " + e.message); return; }
+  const me = newLink(() => ws.close());
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { if (link !== me) return; wsLink = ws; wasLinked = true; linkText("Connected to " + $("wsUrl").value.trim() + "."); writeRtcm = async b => ws.send(b); openMenu(false); };
+  ws.onmessage = e => {
+    if (link !== me) return;
+    if (typeof e.data !== "string") return handleStatus(new DataView(e.data));
+    if (e.data[0] === "{") return simMessage(e.data);   // simulator only
+    onText(e.data);
+  };
+  ws.onclose = () => linkDown(me, "Connection closed.");
+  ws.onerror = () => { if (link === me) linkText("Could not connect. Is the phone on the rover's hotspot, and the address right?"); };
+  update();
+};
+
+/* Bluetooth is optional: Chrome on Android or a PC, over https or localhost */
+$("btBle").onclick = async () => {
+  startAudio(); keepAwake();
+  if (!navigator.bluetooth) { linkText("No Web Bluetooth here. Use Connect (WebSocket) instead."); return; }
+  try {
+    const dev = await navigator.bluetooth.requestDevice({filters: [{services: [SERVICE]}]});
+    const me = newLink(() => { if (dev.gatt.connected) dev.gatt.disconnect(); });
+    dev.addEventListener("gattserverdisconnected", () => linkDown(me, "Bluetooth disconnected."));
+    const svc = await (await dev.gatt.connect()).getPrimaryService(SERVICE);
+    const nm = await svc.getCharacteristic(NMEA_CH), st = await svc.getCharacteristic(STATUS_CH), rt = await svc.getCharacteristic(RTCM_CH);
+    const dec = new TextDecoder();
+    nm.addEventListener("characteristicvaluechanged", e => { if (link === me) onText(dec.decode(e.target.value)); });
+    st.addEventListener("characteristicvaluechanged", e => { if (link === me) handleStatus(e.target.value); });
+    await nm.startNotifications(); await st.startNotifications();
+    if (link !== me) return;
+    handleStatus(await st.readValue());
+    writeRtcm = b => rt.writeValueWithoutResponse(b);
+    wasLinked = true;
+    linkText("Bluetooth connected to " + (dev.name || "rover") + "."); openMenu(false);
+  } catch (e) { linkText("Bluetooth: " + e.message); }
+};
+
+/* corrections from the simulator's /corrections feed, forwarded in MTU-3 writes, one at a time */
+let corrWs = null, queue = [], sending = false;
+async function pump() {
+  if (sending) return;
+  sending = true;
+  try { while (queue.length && writeRtcm) await writeRtcm(queue.shift()); } catch (e) { linkText("Corrections write failed: " + e.message); }
+  sending = false;
+}
+$("btCorr").onclick = () => {
+  if (corrWs) { corrWs.close(); return; }
+  corrWs = new WebSocket($("wsUrl").value.trim().replace(/\/rover$/, "/corrections"));
+  corrWs.binaryType = "arraybuffer";
+  corrWs.onopen = () => { $("btCorr").textContent = "Stop corrections"; };
+  corrWs.onmessage = e => {
+    if (!writeRtcm) { queue.length = 0; return; }
+    if (queue.reduce((n, c) => n + c.byteLength, 0) > 4096) queue.length = 0;   // behind: newest only
+    const data = new Uint8Array(e.data), size = mtu - 3;
+    for (let i = 0; i < data.length; i += size) queue.push(data.slice(i, i + size));
+    pump();
+  };
+  corrWs.onclose = () => { corrWs = null; queue.length = 0; $("btCorr").textContent = "Start corrections"; };
+};
+update();
+</script>
+</body>
+</html>

@@ -2,7 +2,9 @@
 
     GET  /                     the test client page (web/index.html)
     GET  /browser-check.html   the caster reachability test page
-    WS   /rover                NMEA text frames and Status binary frames out, RTCM binary frames in
+    WS   /rover                NMEA text frames and Status binary frames out, RTCM binary frames in.
+                               Simulator only: the pitch page sends its screen as JSON text, for
+                               the walker, and gets {"walker": ...} button presses back
     WS   /corrections          RTCM3 for the page to forward: fake frames, or a real caster
 """
 
@@ -30,6 +32,10 @@ class WsSink:
     async def send_status(self, data):
         await self.ws.send_bytes(data)
 
+    async def send_sim(self, text):
+        """Simulator only, never on Bluetooth: a JSON text frame such as {"walker": "record", "step": null}."""
+        await self.ws.send_str(text)
+
 
 async def rover_ws(request):
     hub = request.app[HUB]
@@ -43,6 +49,8 @@ async def rover_ws(request):
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
                 hub.rtcm_in(msg.data, source=f"ws {peer}")
+            elif msg.type == WSMsgType.TEXT:   # simulator only: the pitch page's screen, for the walker
+                hub.screen_in(msg.data)
             elif msg.type == WSMsgType.ERROR:
                 break
     finally:
