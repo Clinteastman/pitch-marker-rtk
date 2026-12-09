@@ -61,7 +61,8 @@ lip_h    = 3;
 /* [Fixings] */
 screw_boss_d  = 8;
 insert_hole_d = 4.2;       // M3 heat-set insert
-insert_depth  = 6;
+insert_depth  = 6;         // insert pocket; the narrower screw hole below stops the insert
+screw_len     = 10;        // M3 x 10 lid screws
 screw_clear_d = 3.4;
 screw_head_d  = 7.5;       // room for a sealing washer under the head
 screw_head_h  = 3;
@@ -77,6 +78,7 @@ base_pad_h = 8;
 usb_slot   = [12, 7];      // USB-C plug opening (w, h)
 switch_d   = 12.2;         // 12 mm waterproof push switch
 switch_nut = 17;           // clearance for its nut inside
+plug_squeeze = 0.3;        // TPU port plug is this much bigger than the slot, so it grips and seals
 
 $fn = 64;
 eps = 0.01;
@@ -90,6 +92,9 @@ outer_y = inner_y + 2 * wall;
 body_h  = base_pad_h + floor_t + inner_h;
 floor_z = base_pad_h + floor_t;            // top of the inside floor
 boss_inset = wall + screw_boss_d / 2 - 0.4;
+// how far a lid screw reaches below the rim: head bottomed in the counterbore,
+// no washer (the worst case). The screw hole runs 1 mm deeper than this.
+screw_depth = screw_len - (lid_t - screw_head_h);
 
 main_x0  = wall + end_zone;
 gnss_at  = [main_x0, wall + gap];
@@ -186,6 +191,10 @@ module body() {
         boss_positions()
             translate([0, 0, body_h - insert_depth])
                 cylinder(d = insert_hole_d, h = insert_depth + eps);
+        // run-out for the screw tip below the insert
+        boss_positions()
+            translate([0, 0, body_h - screw_depth - 1])
+                cylinder(d = screw_clear_d, h = screw_depth + 1 + eps);
 
         // gasket groove in the top rim
         translate([0, 0, body_h - groove_d])
@@ -253,9 +262,16 @@ module gasket() {
     seal_ring(groove_w - 0.3, groove_d + 0.5);
 }
 
-// TPU plug for the USB-C port: push-fit body plus a flange and pull tab
+// TPU plug for the USB-C port: an oversized body that squeezes into the
+// slot (the grip holds the flange against the wall), a lead-in at the tip,
+// plus the flange and a pull tab
 module port_plug() {
-    usb_slot_shape([usb_slot[0] - 0.2, usb_slot[1] - 0.2], wall + 0.5);
+    plug_h = wall + 0.5;
+    hull() {
+        usb_slot_shape([usb_slot[0] + plug_squeeze, usb_slot[1] + plug_squeeze],
+                       plug_h - 0.8);
+        usb_slot_shape([usb_slot[0] - 0.4, usb_slot[1] - 0.4], plug_h);
+    }
     translate([0, 0, -1.5]) {
         usb_slot_shape([usb_slot[0] + 6, usb_slot[1] + 6], 1.5);
         translate([0, usb_slot[0] / 2 + 2, 0]) cube([4, 10, 1.5], center = false);
@@ -289,6 +305,9 @@ assert(switch_z + switch_nut / 2 < floor_z + top_clear, "Switch hits the lid lip
 assert(switch_y + switch_nut / 2 < outer_y - boss_inset - screw_boss_d / 2,
        "Switch hits the corner boss");
 assert(charger[0] < end_zone, "Charger wider than the end zone");
+assert(screw_depth >= insert_depth, "Lid screws too short to go through the inserts");
+assert(screw_depth + 1 < inner_h, "Lid screws too long for the bosses");
+assert(plug_squeeze > 0, "Port plug must be bigger than the slot to grip");
 assert(antenna_dia + 4 < min(outer_x, outer_y), "Antenna wider than the lid");
 assert(sma_at[0] > gnss_at[0] + gnss_board[0] - 2 ||
        sma_at[1] > gnss_at[1] + gnss_board[1],

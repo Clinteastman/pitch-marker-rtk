@@ -44,6 +44,7 @@ openscad -D 'part="port_plug"' -o rover_port_plug.stl rover_enclosure.scad
 - Body open side up. The lid part is already flipped top side down.
 - For a watertight print use at least 4 walls (perimeters) and 4 top and bottom layers. PETG bonds its layers better than most.
 - No supports needed, apart from possibly the short bridges over the ports and clip channels.
+- **Port plug fit:** the plug is 0.3 mm bigger than the slot so the TPU squeezes in, grips and seals. Push it in and check it stays put. If it is too tight or too loose, change `plug_squeeze` and reprint the plug only.
 
 ## Hardware (not yet priced)
 
@@ -53,7 +54,7 @@ openscad -D 'part="port_plug"' -o rover_port_plug.stl rover_enclosure.scad
 - 1x 12 mm waterproof latching push switch
 - 1x SMA female bulkhead with O-ring, plus a short pigtail to suit the GNSS board's antenna connector
 - About 40 cm of 2 mm silicone cord (or print the TPU gasket)
-- 4x M3 heat-set inserts (4.2 mm hole, 6 mm deep)
+- 4x M3 heat-set inserts (4.2 mm hole, 6 mm deep, with a deeper 3.4 mm hole below for the screw tip)
 - 4x M3 x 10 mm screws and 4x M3 bonded sealing washers
 - M2.5 self-tapping screws for the board standoffs
 - 2x hose clips sized for the line marker tube
