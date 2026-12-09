@@ -91,7 +91,7 @@ def test_walker_takes_the_pitch_page_screen_and_asks_for_buttons():
                         if msg.type == aiohttp.WSMsgType.TEXT and msg.data.startswith("{"):
                             got = msg.data
             assert walker.screens
-            assert got == '{"walker": "record"}'
+            assert json.loads(got) == {"walker": "record", "step": None}
         finally:
             task.cancel()
             await runner.cleanup()

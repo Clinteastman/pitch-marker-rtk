@@ -69,7 +69,7 @@ class Hub:
                 for sink in list(self.sinks):
                     if hasattr(sink, "send_sim"):
                         try:
-                            await sink.send_sim(json.dumps({"walker": intent}))
+                            await sink.send_sim(json.dumps({"walker": intent, "step": getattr(self.rover.path, "intent_step", None)}))
                         except Exception as e:
                             log.info("dropping a client: %s", e)
                             self.sinks.discard(sink)

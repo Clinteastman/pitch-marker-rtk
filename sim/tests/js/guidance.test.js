@@ -37,6 +37,17 @@ function setUp(session, h, now, wid = 70) {
   }
   return t;
 }
+/* the same with the paint wheel `off` m ahead of the antenna: push it onto each peg along the pitch x axis */
+function setUpPushed(session, h, now, off, wid = 70) {
+  let t = now;
+  for (const [x, y] of [[0, 0], [wid, 0]]) {
+    for (let d = 2; d > 0; d -= 0.1) { session.feed(gga(at(x - off - d, y, h), 4), t); t += 100; }
+    for (let i = 0; i < 20; i++) { session.feed(gga(at(x - off, y, h), 4), t); t += 100; }
+    const r = session.record(t - 100);
+    assert.equal(r.ok, true, r.msg);
+  }
+  return t;
+}
 
 /* ---- the layout ---- */
 test("layout has Ian's step shape and every line on the pitch", () => {
@@ -233,4 +244,118 @@ test("pegs: auto marks the nearest peg once the rover stands on it", () => {
   const sc = s.screen(t);
   assert.deepEqual(sc.target, [0, -10]);
   assert.ok(Math.abs(sc.dist - 70.01) < 0.01);
+});
+
+/* ---- the wheel cue, tipping, fix loss near dashes, heading and the wheel offset ---- */
+function onLine(title, opts) {
+  const s = new G.Session(Object.assign({steps: L.rugbyUnion(), setup: L.defaultSetup()}, opts || {}));
+  const t = opts && opts.wheelOffset ? setUpPushed(s, 0, 0, opts.wheelOffset) : setUp(s, 0, 0);
+  toLine(s, title);
+  return {s, t};
+}
+/* walk along the Near 5 m line (y = 5, x from 0 to 70, dashes from 2.5 m) at 1.1 m/s */
+function walker5(s, t0) {
+  let t = t0;
+  return (x, q = 4, y = 5) => { s.feed(rmc(90, 1.1) + gga(at(x, y, 0), q), t); const sc = s.screen(t); t += 100; return sc; };
+}
+
+test("cue: PUT DOWN in, PUT DOWN NOW, PAINTING, LIFT FRONT in, LIFT NOW", () => {
+  const {s, t} = onLine("Near 5 m line");
+  const w = walker5(s, t);
+  for (let x = -1.2; x < -0.95; x += 0.1) w(x);
+  assert.equal(w(1.0).cue.text, "PUT DOWN in 1.5 m");
+  assert.equal(w(2.2).cue.state, "down-now");            // 0.3 m to go at 1.1 m/s: inside the 0.44 m lead
+  assert.equal(w(3.0).cue.text, "PAINTING");
+  assert.match(w(5.5).cue.text, /^LIFT FRONT in 2(\.0)? m$/);
+  assert.equal(w(7.2).cue.text, "LIFT NOW");
+  const after = w(7.8);
+  assert.equal(after.cue.state, "down-soon");
+  assert.ok(G.WHEEL_DOWN.includes("painting") && !G.WHEEL_DOWN.includes("down-soon"));
+});
+
+test("tipping back a few cm when the front lifts does not flicker the paint on", () => {
+  const {s, t} = onLine("Near 5 m line");
+  const w = walker5(s, t);
+  for (let x = -1.2; x < -0.95; x += 0.1) w(x);
+  for (let x = 3; x < 7.55; x += 0.1) w(x);
+  let sc = w(7.6);                                        // just past the dash end
+  assert.equal(sc.paint, false);
+  sc = w(7.54, 4, 5.02);                                  // antenna jumps back 6 cm and 2 cm sideways
+  assert.equal(sc.paint, false);
+  assert.notEqual(sc.cue.state, "painting");
+  sc = w(7.2);                                            // a real step back of 40 cm does count
+  assert.equal(sc.paint, true);
+});
+
+test("fix lost just before a dash: back up to before it, not skip its start (Codex P2)", () => {
+  const {s, t} = onLine("Near 5 m line");
+  const w = walker5(s, t);
+  for (let x = -1.2; x < -0.95; x += 0.1) w(x);
+  for (let x = 0; x < 2.15; x += 0.1) w(x);               // up to 2.1 m, paint not yet due
+  w(2.3, 5); w(2.5, 0);                                   // fix out while rolling into the dash
+  const sc = w(2.9);                                      // back at 2.9 m: 40 cm of the dash went unpainted
+  assert.equal(sc.phase, "back");
+  assert.equal(sc.paint, false);
+  assert.ok(Math.abs(sc.back - 0.8) < 0.02, sc.back);      // back to the last good place, 2.1 m, from 2.9 m
+});
+
+test("fix lost near the end: the tail is painted before Line done (Codex P2)", () => {
+  const {s, t} = onLine("Near try line", {auto: true});   // solid, 0 to 70 m
+  const i = s.index;
+  let tt = t;
+  const w = x => { s.feed(rmc(90, 1.1) + gga(at(x, 0, 0), 4), tt); const sc = s.screen(tt); tt += 100; return sc; };
+  for (let x = -1.2; x < -0.95; x += 0.1) w(x);
+  for (let x = 68; x < 69.85; x += 0.1) w(x);
+  s.feed(gga(at(69.9, 0, 0), 0), tt); s.screen(tt); tt += 100;
+  const sc = w(70.4);                                     // past the end before the fix came back
+  assert.equal(s.index, i);                               // not moved on
+  assert.equal(sc.phase, "back");
+});
+
+test("fix lost in a gap between dashes, nothing missed: carry on, no back up", () => {
+  const {s, t} = onLine("Near 5 m line");
+  const w = walker5(s, t);
+  for (let x = -1.2; x < -0.95; x += 0.1) w(x);
+  for (let x = 8; x < 9.05; x += 0.1) w(x);
+  w(9.2, 0);
+  const sc = w(9.6);
+  assert.equal(sc.phase, "mark");
+  assert.equal(sc.cue.state, "down-soon");
+});
+
+test("heading from travel, held when stopped, no compass", () => {
+  const s = session();
+  let t = setUp(s, 30, 0);
+  s.feed(rmc(30 + 90, 1.0) + gga(at(10, 10, 30), 4), t);     // moving across the pitch
+  assert.ok(Math.abs(s.screen(t).heading - 90) < 0.01);
+  t += 100;
+  s.feed(rmc(30 + 200, 0.1) + gga(at(10, 10, 30), 4), t);    // stopped: course is noise
+  assert.ok(Math.abs(s.screen(t).heading - 90) < 0.01);
+  // no RMC at all: heading from successive fixes
+  const r = session();
+  let u = setUp(r, 0, 0);
+  for (let y = 10; y < 12; y += 0.2) { r.feed(gga(at(5, y, 0), 4), u); r.screen(u); u += 100; }
+  assert.ok(Math.abs(r.screen(u).heading) < 1);
+});
+
+test("wheel offset moves the paint point ahead of the antenna", () => {
+  const {s, t} = onLine("Near try line", {wheelOffset: 0.4});
+  let tt = t;
+  s.feed(rmc(90, 1.1) + gga(at(-1, 0, 0), 4), tt);
+  const sc = s.screen(tt);                                 // marking a line: faces along it
+  assert.equal(sc.phase, "mark");
+  assert.ok(Math.abs(sc.pos[0] - -0.6) < 0.002 && Math.abs(sc.pos[1]) < 0.002);
+  assert.ok(Math.abs(sc.antennaPos[0] - -1) < 0.002);
+});
+
+test("wheel offset at setup: the wheel is on the peg, so the pegs are recorded ahead of the antenna", () => {
+  const s = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), wheelOffset: 0.3});
+  // standing still from the start: no direction yet, so the offset has nowhere to go
+  let t = 0;
+  for (let i = 0; i < 20; i++) { s.feed(gga(at(-0.3, 0, 37), 4), t); t += 100; }
+  assert.match(s.record(t - 100).msg, /Push the wheel onto the peg/);
+  t = setUpPushed(s, 37, t, 0.3);
+  assert.ok(s.frame.ok && Math.abs(s.frame.diff) < 0.003, "pegs " + s.frame.diff);
+  s.feed(gga(at(12, 34, 37), 4), t);
+  assert.ok(Math.hypot(s.screen(t).antennaPos[0] - 12, s.screen(t).antennaPos[1] - 34) < 0.005);
 });

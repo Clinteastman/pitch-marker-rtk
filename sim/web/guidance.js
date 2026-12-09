@@ -8,6 +8,12 @@
      guide    for one job step: how far off the line, paint on or off, where the next peg is
      Session  all of it together: feed(text), record(), next(), screen()
 
+   The machine is a transfer-wheel line marker: it paints while its front
+   wheel is down, and the person lifts the front (pushes the handle down) to
+   stop. So the paint cue is "PUT DOWN in 1.5 m", "PAINTING", "LIFT FRONT in
+   3.2 m", "LIFT NOW". The phone sits in a fixed mount, the antenna over the
+   paint wheel (or a set distance from it, wheelOffset).
+
    Pitch metres follow Ian's app: x across from the left touchline, y up the
    pitch from the first try line. Bearings are degrees clockwise from +y.
 
@@ -28,6 +34,10 @@
   const LINE_DONE = 0.2;       // the line is finished once this far past its end, metres
   const RECORD_SAMPLES = 20;   // average this many fixed positions (2 s) to record a setup peg
   const RECORD_SPREAD = 0.03;  // and refuse if they wander more than this, metres
+  const CUE_LEAD_S = 0.4;      // say "NOW" this long before the wheel should go down or lift (reaction time)
+  const MIN_LEAD = 0.15;       // but never less than this far ahead, metres
+  const TIP_SLACK = 0.15;      // lifting the front tips the antenna back a few cm: ignore backward jumps this small
+  const HEADING_SPEED = 0.3;   // only trust the direction of travel above this speed, m/s (no compass: metal machine)
   const D2R = Math.PI / 180;
 
   /* ---- lat/lon to local metres ----
@@ -38,6 +48,13 @@
     const sin = Math.sin(o.lat * D2R), w = Math.sqrt(1 - e2 * sin * sin);
     const rNorth = a * (1 - e2) / (w * w * w), rEast = a / w;
     return [(p.lon - o.lon) * D2R * (rEast + alt) * Math.cos(o.lat * D2R), (p.lat - o.lat) * D2R * (rNorth + alt)];
+  }
+  /* the other way: p moved e metres east and n metres north (small moves only) */
+  function offsetLL(p, e, n) {
+    const a = 6378137, e2 = 0.00669437999014, alt = p.alt || 0;
+    const sin = Math.sin(p.lat * D2R), w = Math.sqrt(1 - e2 * sin * sin);
+    const rNorth = a * (1 - e2) / (w * w * w), rEast = a / w;
+    return {lat: p.lat + n / (rNorth + alt) / D2R, lon: p.lon + e / ((rEast + alt) * Math.cos(p.lat * D2R)) / D2R, alt: p.alt};
   }
 
   /* ---- NMEA: join chunks, split on new lines, check checksums ---- */
@@ -115,6 +132,15 @@
     return {a, b, len, ux, uy, runs, alongOf, bearing: (Math.atan2(ux, uy) / D2R + 360) % 360};
   }
 
+  /* which dash `along` is in, and how far on the paint should go on or off (walking forwards) */
+  function paintWindow(g, along) {
+    const run = g.runs.findIndex(r => along >= r[0] && along <= r[1]);
+    let nextChange = null;
+    if (run >= 0) nextChange = g.runs[run][1] - along;
+    else { const r = g.runs.find(r => r[0] > along); if (r) nextChange = r[0] - along; }
+    return {run, inside: run >= 0, nextChange};
+  }
+
   /* p: position in pitch metres. bearing: way the person walks (pitch degrees) or null. */
   function guideLine(g, p, bearing) {
     const dx = p[0] - g.a[0], dy = p[1] - g.a[1];
@@ -122,16 +148,29 @@
     const offLine = dx * g.uy - dy * g.ux;   // + = right of the line looking from `from` to `to`
     const reversed = bearing != null && Math.cos((bearing - g.bearing) * D2R) < 0;
     const off = reversed ? -offLine : offLine;   // + = to the person's right
-    const run = g.runs.findIndex(r => along >= r[0] && along <= r[1]);
-    const inside = run >= 0;
+    const w = paintWindow(g, along);
     const near = Math.abs(offLine) <= PAINT_GATE;
-    let nextChange = null;   // metres to walk until paint should go on or off
-    if (!reversed && near) {
-      if (inside) nextChange = g.runs[run][1] - along;
-      else { const r = g.runs.find(r => r[0] > along); if (r) nextChange = r[0] - along; }
-    }
-    return {along, off, offLine, reversed, inside, run, near, nextChange, complete: along > g.len + LINE_DONE};
+    const nextChange = !reversed && near ? w.nextChange : null;   // metres to walk until paint should go on or off
+    return {along, off, offLine, reversed, inside: w.inside, run: w.run, near, nextChange, complete: along > g.len + LINE_DONE};
   }
+
+  /* The one big cue for the wheel. l: guideLine result (with the tip-proof along), speed m/s.
+     state: painting | lift-now | down-soon | down-now | front-up | off-line */
+  function wheelCue(l, speed) {
+    const lead = Math.max(MIN_LEAD, speed * CUE_LEAD_S);
+    if (l.inside && !l.near) return {state: "off-line", text: "LIFT FRONT", sub: "too far off the line: " + cm(l.offLine)};
+    if (l.inside) {
+      if (l.nextChange != null && l.nextChange <= lead) return {state: "lift-now", text: "LIFT NOW", sub: ""};
+      if (l.nextChange != null && l.nextChange < 3) return {state: "painting", text: "LIFT FRONT in " + metres(l.nextChange), sub: "painting", dist: l.nextChange};
+      return {state: "painting", text: "PAINTING", sub: l.nextChange != null ? "lift front in " + metres(l.nextChange) : "", dist: l.nextChange};
+    }
+    if (l.nextChange != null) {
+      if (l.nextChange <= lead) return {state: "down-now", text: "PUT DOWN NOW", sub: ""};
+      return {state: "down-soon", text: "PUT DOWN in " + metres(l.nextChange), sub: "front up", dist: l.nextChange};
+    }
+    return {state: "front-up", text: "FRONT UP", sub: "no more paint on this line"};
+  }
+  const WHEEL_DOWN = ["painting", "down-now"];   // cue states that mean the wheel should be on the grass
 
   /* where a target is from p, and in the person's frame if we know which way they face */
   function guidePeg(target, p, bearing) {
@@ -153,12 +192,19 @@
     constructor(opts) {
       this.steps = opts.steps;
       this.setup = opts.setup;                 // [{name, pt}, {name, pt}]
-      this.auto = !!opts.auto;                 // mark pegs and move on by itself (simulator runs)
+      this.auto = !!opts.auto;                 // hands-free: mark pegs and move on to the next line by itself
+      this.wheelOffset = opts.wheelOffset || 0;   // paint wheel this far ahead of the antenna, metres
+      this.heading = null;                     // last known direction of travel, pitch degrees, held when stopped
+      this.anchor = null;                      // for heading from successive fixes when there is no RMC course
       this.reader = new NmeaReader();
       this.recent = [];                        // recent fixed positions, for averaging and "standing still"
+      this.course = null;                      // last direction of travel, true degrees, for the wheel offset at setup
+      this.courseAnchor = null;
       this.reader.onFix = pos => {
-        if (pos.q === RTK_FIXED) { this.recent.push(pos); if (this.recent.length > 40) this.recent.shift(); }
-        else this.recent.length = 0;
+        if (pos.q === RTK_FIXED) {
+          this.recent.push(pos); if (this.recent.length > 40) this.recent.shift();
+          this.trackCourse(pos);
+        } else this.recent.length = 0;
       };
       this.recorded = [];                      // setup pegs recorded: [{lat, lon, alt}]
       this.frame = null;
@@ -170,6 +216,15 @@
     }
 
     feed(text, now) { this.reader.feed(text, now); }
+
+    /* direction of travel in true degrees, held when stopped (no frame needed, so setup can use it) */
+    trackCourse(pos) {
+      const c = this.reader.course;
+      if (c && pos.t - c.t <= STALE_MS && this.reader.speed >= HEADING_SPEED) { this.course = c.deg; this.courseAnchor = pos; return; }
+      if (!this.courseAnchor) { this.courseAnchor = pos; return; }
+      const l = toLocal(this.courseAnchor, pos);
+      if (Math.hypot(l[0], l[1]) >= 0.5) { this.course = (Math.atan2(l[0], l[1]) / D2R + 360) % 360; this.courseAnchor = pos; }
+    }
 
     /* true if the last GGA is RTK fixed and fresh */
     fixed(now) { const p = this.reader.pos; return !!(p && p.q === RTK_FIXED && p.lat != null && now - p.t <= STALE_MS); }
@@ -189,6 +244,12 @@
       const mean = {lat: avg(r, "lat"), lon: avg(r, "lon"), alt: avg(r, "alt")};
       const spread = Math.max(...r.map(p => { const l = toLocal(mean, p); return Math.hypot(l[0], l[1]); }));
       if (spread > RECORD_SPREAD) return {ok: false, msg: "Hold still on the peg"};
+      // the wheel is on the peg, not the antenna: move along the way the machine was pushed onto it
+      if (this.wheelOffset) {
+        if (this.course == null) return {ok: false, msg: "Push the wheel onto the peg, then Record"};
+        const c = this.course * D2R;
+        Object.assign(mean, offsetLL(mean, this.wheelOffset * Math.sin(c), this.wheelOffset * Math.cos(c)));
+      }
       this.recorded.push(mean);
       if (this.recorded.length === 2) {
         this.frame = makeFrame(this.recorded[0], this.recorded[1], this.setup[0].pt, this.setup[1].pt);
@@ -205,14 +266,30 @@
     }
     resetSetup() { this.recorded = []; this.frame = null; }
 
-    enterStep() { this.phase = "approach"; this.painting = false; this.paintAlong = null; this.resumeAt = null; }
+    enterStep() { this.phase = "approach"; this.painting = false; this.paintAlong = null; this.resumeAt = null; this.peak = null; }
     next() { if (this.index < this.steps.length - 1) { this.index++; this.enterStep(); } }
     prev() { if (this.index > 0) { this.index--; this.enterStep(); } }
 
-    position(now) {
+    /* antenna in pitch metres, or null without a fresh RTK fix */
+    antenna(now) {
       if (!this.frame || !this.fixed(now)) return null;
       return this.frame.toPitch(this.reader.pos);
     }
+    /* direction of travel from RMC course, or from successive fixes, only when moving; held when stopped */
+    track(a, now) {
+      if (!a) return;
+      const c = this.reader.course;
+      if (c && now - c.t <= STALE_MS && this.reader.speed >= HEADING_SPEED) { this.heading = this.frame.bearing(c.deg); this.anchor = a; return; }
+      if (!this.anchor) { this.anchor = a; return; }
+      const dx = a[0] - this.anchor[0], dy = a[1] - this.anchor[1];
+      if (Math.hypot(dx, dy) >= 0.5) { this.heading = (Math.atan2(dx, dy) / D2R + 360) % 360; this.anchor = a; }
+    }
+    /* the paint wheel: the antenna moved wheelOffset along heading h */
+    wheel(a, h) {
+      if (!a || !this.wheelOffset || h == null) return a;
+      return [a[0] + this.wheelOffset * Math.sin(h * D2R), a[1] + this.wheelOffset * Math.cos(h * D2R)];
+    }
+    position(now) { return this.wheel(this.antenna(now), this.heading); }
     walkBearing(now) {
       const c = this.reader.course;
       return this.frame && c && now - c.t <= STALE_MS ? this.frame.bearing(c.deg) : null;
@@ -241,55 +318,76 @@
       if (!this.frame) {
         const k = this.recorded.length, s = this.setup[k];
         return Object.assign(base, {mode: "setup", setupIdx: k, setupName: s.name, setupPt: s.pt, paint: false,
-          say: ok ? "Stand on peg " + s.name + " and press Record" : "Wait for RTK fix"});
+          say: ok ? "Stand on peg " + s.name + " and press Record" : "Wait for RTK fix",
+          cue: ok ? {state: "setup", text: "SETUP: PEG " + s.name, sub: "wheel on peg " + s.name + ", then Record"} : {state: "no-fix", text: "WAIT FOR FIX", sub: "setup"}});
       }
-      const p = this.position(now), bearing = this.walkBearing(now);
-      Object.assign(base, {pos: p, bearing, setupDiff: this.frame.diff, setupOk: this.frame.ok});
-      if (step.kind === "line") return Object.assign(base, this.lineScreen(step, p, bearing, now));
+      const a = this.antenna(now), bearing = this.walkBearing(now);
+      this.track(a, now);
+      // on a line the machine faces along it (it may be pulled back a bit, which flips the course)
+      const g = step.kind === "line" ? lineGeom(step) : null;
+      const heading = g && this.phase !== "approach" ? g.bearing : this.heading;
+      const p = this.wheel(a, heading);
+      Object.assign(base, {pos: p, antennaPos: a, heading, speed: this.reader.speed, bearing, setupDiff: this.frame.diff, setupOk: this.frame.ok});
+      if (step.kind === "line") return Object.assign(base, this.lineScreen(step, p, bearing, now, g));
       if (step.kind === "peg" && step.pts && step.pts.length) return Object.assign(base, this.pegScreen(step, p, bearing, now));
-      if (step.kind === "done") return Object.assign(base, {mode: "done", paint: false, say: "Pitch finished"});
-      return Object.assign(base, {mode: "info", paint: false, say: step.text});
+      if (step.kind === "done") return Object.assign(base, {mode: "done", paint: false, say: "Pitch finished", cue: {state: "done", text: "PITCH DONE", sub: ""}});
+      if (this.auto) this.next();   // nothing to do here with the rover (say "Check it is square")
+      return Object.assign(base, {mode: "info", paint: false, say: step.text, cue: {state: "info", text: step.title.toUpperCase(), sub: "press Next"}});
     }
 
     pegScreen(step, p, bearing, now) {
       const open = this.openPoints(step);
       if (!open.length) {
-        if (this.auto) { this.next(); return {mode: "peg", paint: false, complete: true, say: "Pegs done"}; }
-        return {mode: "peg", paint: false, complete: true, say: "All pegs in. Press Next"};
+        const cue = {state: "info", text: "PEGS DONE", sub: this.auto ? "" : "press Next"};
+        if (this.auto) { this.next(); return {mode: "peg", paint: false, complete: true, say: "Pegs done", cue}; }
+        return {mode: "peg", paint: false, complete: true, say: "All pegs in. Press Next", cue};
       }
       // with no position, keep pointing at the first open peg rather than guessing
       const i = p ? nearest(open, step.pts, p) : open[0];
       const target = step.pts[i][1];
-      if (!p) return {mode: "peg", paint: false, target, left: open.length, say: "Wait for RTK fix"};
+      if (!p) return {mode: "peg", paint: false, target, left: open.length, say: "Wait for RTK fix",
+                      cue: {state: "no-fix", text: "WAIT FOR FIX", sub: ""}};
       const g = guidePeg(target, p, bearing);
       if (this.auto && g.on && this.stillFor(10)) this.markPeg(now);
       let say;
       if (g.on) say = "On the spot. Put the peg in";
       else if (g.ahead != null && g.dist < 5) say = metres(g.ahead) + (g.ahead >= 0 ? " ahead, " : " back, ") + metres(g.right) + (g.right >= 0 ? " right" : " left");
       else say = metres(g.dist) + " to go";
+      const cue = g.on ? {state: "peg-here", text: "PEG HERE", sub: "stop and put the peg in"}
+        : {state: "peg", text: "PEG in " + metres(g.dist), sub: open.length + " to go in this step"};
       return {mode: "peg", paint: false, target, toTarget: [g.dx, g.dy], dist: g.dist, ahead: g.ahead, right: g.right,
-              onTarget: g.on, left: open.length, say};
+              onTarget: g.on, left: open.length, say, cue};
     }
 
-    lineScreen(step, p, bearing, now) {
-      const g = lineGeom(step);
+    lineScreen(step, p, bearing, now, g) {
       const start = [g.a[0] - g.ux * RUNUP, g.a[1] - g.uy * RUNUP];
       const info = {mode: "line", from: g.a, to: g.b, len: g.len, dir: [g.ux, g.uy], runs: g.runs, start};
       if (!p) {
-        // fix lost mid-paint: the person stops a little way on, so send them back to where paint stopped
-        if (this.painting) { this.resumeAt = this.paintAlong; this.painting = false; }
-        return Object.assign(info, {phase: this.phase, paint: false, say: "Wait for RTK fix"});
+        // fix lost while marking: the person stops a little way on, maybe past paint that never went
+        // down (mid-dash, or just before one). Remember the last good place to come back to.
+        const wasPainting = this.painting;
+        if (this.phase === "mark" && this.resumeAt == null && this.peak != null) this.resumeAt = wasPainting ? this.paintAlong : this.peak;
+        this.painting = false;
+        const cue = wasPainting ? {state: "no-fix", text: "LIFT NOW", sub: "no RTK fix"} : {state: "no-fix", text: "WAIT FOR FIX", sub: "front up"};
+        return Object.assign(info, {phase: this.phase, paint: false, cue, say: "Wait for RTK fix"});
       }
       let l = guideLine(g, p, bearing);
       if (this.resumeAt != null) {
-        if (this.phase === "mark" && l.along > this.resumeAt + 0.05 && !l.complete) this.phase = "back";
+        if (this.phase === "mark") {
+          // back up only if planned paint was passed while the fix was out, and only to just before it.
+          // This comes before the "line done" check, so a tail missed at the end is still painted.
+          const missed = g.runs.find(r => Math.min(r[1], l.along) - Math.max(r[0], this.resumeAt) > 0.05);
+          if (missed && l.along > this.resumeAt + 0.05) { this.phase = "back"; this.resumeAt = Math.max(this.resumeAt, missed[0] - 0.5); }
+        }
         if (this.phase === "back") {
           // stepping backwards flips the walking direction: keep left and right as faced along the line
           l = guideLine(g, p, null);
           const back = l.along - this.resumeAt;
           if (back > 0.02) return Object.assign(info, {phase: "back", paint: false, along: l.along, off: l.off, offLine: l.offLine,
-            back, say: "Back up " + metres(back) + " to where the paint stopped"});
+            back, say: "Back up " + metres(back) + " to where the paint stopped",
+            cue: {state: "back", text: "BACK UP " + metres(back), sub: "front up, to where the paint stopped"}});
           this.phase = "mark";
+          this.peak = l.along;
         }
         this.resumeAt = null;
       }
@@ -299,21 +397,31 @@
         const linedUp = Math.abs(l.offLine) < 0.05 && l.along > -RUNUP - 0.5 && l.along < 0 && bearing != null && !l.reversed;
         if (toStart.dist < 0.1 || linedUp) this.phase = "mark";
         else return Object.assign(info, {phase: "approach", paint: false, target: start, toTarget: [toStart.dx, toStart.dy],
-          dist: toStart.dist, along: l.along, say: "Go to the start: " + metres(toStart.dist)});
+          dist: toStart.dist, along: l.along, say: "Go to the start: " + metres(toStart.dist),
+          cue: {state: "go", text: "GO TO START", sub: metres(toStart.dist) + " to go, front up"}});
       }
       if (l.complete) {
         this.painting = false;
         if (this.auto) this.next();
-        return Object.assign(info, {phase: "mark", paint: false, along: l.along, off: l.off, complete: true, say: "Line done"});
+        return Object.assign(info, {phase: "mark", paint: false, along: l.along, off: l.off, complete: true, say: "Line done",
+          cue: {state: "done", text: "LINE DONE", sub: "front up"}});
+      }
+      // lifting the front tips the machine back, so the antenna jumps back a few cm: a small backward
+      // jump must not turn the paint back on (that would flicker). Only a real step back counts.
+      if (this.peak == null || l.along > this.peak) this.peak = l.along;
+      if (l.along > this.peak - TIP_SLACK && l.along < this.peak) {
+        const w = paintWindow(g, this.peak);
+        l = Object.assign({}, l, {along: this.peak, inside: w.inside, run: w.run, nextChange: !l.reversed && l.near ? w.nextChange : null});
       }
       const paint = l.inside && l.near;
+      const cue = wheelCue(l, this.reader.speed);
       this.painting = paint;
       if (paint) { this.paintAlong = l.along; this.trail.push([p[0], p[1], this.index]); }
       if (this.trail.length > 20000) this.trail.splice(0, 5000);
       let say = !l.near ? "Too far off: " + (l.off > 0 ? "go left " : "go right ") + cm(l.off)
         : Math.abs(l.off) <= ON_LINE ? "On line" : (l.off > 0 ? "Steer left " : "Steer right ") + cm(l.off);
       return Object.assign(info, {phase: "mark", paint, along: l.along, off: l.off, offLine: l.offLine, reversed: l.reversed,
-        nextChange: l.nextChange, run: l.run, say});
+        nextChange: l.nextChange, run: l.run, say, cue});
     }
   }
 
@@ -324,6 +432,6 @@
     return best;
   }
 
-  return {RTK_FIXED, STALE_MS, SETUP_TOL, PAINT_GATE, ON_LINE, ON_PEG, RUNUP, LINE_DONE,
-          toLocal, checksumOk, NmeaReader, makeFrame, lineGeom, guideLine, guidePeg, Session};
+  return {RTK_FIXED, STALE_MS, SETUP_TOL, PAINT_GATE, ON_LINE, ON_PEG, RUNUP, LINE_DONE, CUE_LEAD_S, TIP_SLACK, HEADING_SPEED,
+          WHEEL_DOWN, toLocal, offsetLL, checksumOk, NmeaReader, makeFrame, lineGeom, paintWindow, guideLine, wheelCue, guidePeg, Session};
 });

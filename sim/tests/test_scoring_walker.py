@@ -43,7 +43,7 @@ def test_paint_with_no_fix():
 
 def screen(**kw):
     base = {"ok": True, "q": 4, "step": 3, "kind": "line", "mode": "line", "phase": "mark", "dir": [0, 1],
-            "off": 0.0, "paint": True, "nextChange": 50.0, "complete": False}
+            "off": 0.0, "cue": {"state": "painting"}, "complete": False}
     base.update(kw)
     return base
 
@@ -57,17 +57,17 @@ def test_walker_follows_the_screen_and_reacts_late():
         t += 0.1
     assert w.y > 2.0                  # walking up the line
     assert w.x < -0.1                 # moved to its left, as told (it never sees the real line)
-    w.see(screen(ok=False, paint=False), t)
+    w.see(screen(ok=False, cue={"state": "lift-now"}), t)
     w.advance(t, 0.1)
     assert w.paint                    # still on: the person has not reacted yet
     for _ in range(5):
         t += 0.1
-        w.see(screen(ok=False, paint=False), t)
+        w.see(screen(ok=False, cue={"state": "lift-now"}), t)
         w.advance(t, 0.1)
     assert not w.paint                # let go after the reaction time
     for _ in range(20):
         t += 0.1
-        w.see(screen(ok=False, paint=False), t)
+        w.see(screen(ok=False, cue={"state": "lift-now"}), t)
         w.advance(t, 0.1)
     assert w.speed == 0               # and stopped to wait for the fix
 
@@ -76,7 +76,7 @@ def test_walker_stands_on_a_setup_peg_and_asks_to_record():
     w = Walker(start=(3.0, -4.0), seed=1)
     t, asked = 0.0, []
     for _ in range(100):
-        w.see({"mode": "setup", "ok": True, "q": 4, "step": 0, "setupIdx": 0, "setupPt": [0, 0], "paint": False}, t)
+        w.see({"mode": "setup", "ok": True, "q": 4, "step": 0, "setupIdx": 0, "setupPt": [0, 0]}, t)
         w.advance(t, 0.1)
         if w.intent:
             asked.append(w.intent)

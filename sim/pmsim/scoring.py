@@ -6,6 +6,9 @@ A stroke is the run of positions while the trigger was held. For each line:
 - gaps: planned paint that got none, ignoring bits shorter than 5 cm
 - overspray: paint outside the planned dashes, or more than 15 cm off the line
 - missed dashes: dashes less than half painted
+- ends: how far each painted dash starts and stops from its planned ends,
+  the same put-down and lift points the phone cues. Start + = put down late,
+  end + = lifted late (overran)
 - no fix: paint put down while the phone had no RTK fix. The phone cannot
   stop the paint, only tell the person, so each time the fix drops there is
   a reaction time's worth (nofix_max_cm is the longest single run of it)
@@ -63,6 +66,14 @@ def score_line(geom, strokes):
     total_cov = sum(b - a for a, b in cov)
     in_plan = sum(_overlap(cov, a, b) for a, b in runs)
 
+    starts, ends = [], []
+    for a, b in runs:   # painted ends of each dash, from the coverage near it
+        near = [(x, y) for x, y in cov if y > a - 0.6 and x < b + 0.6]
+        if near:
+            starts.append(min(x for x, _ in near) - a)
+            ends.append(max(y for _, y in near) - b)
+    both = [abs(v) for v in starts + ends]
+
     gaps, gap_len, missed = 0, 0.0, 0
     for a, b in runs:
         pos = a
@@ -85,5 +96,10 @@ def score_line(geom, strokes):
         "over_cm": round((total_cov - in_plan + stray) * 100),
         "dashes": len(runs), "missed": missed,
         "nofix_cm": round(nofix * 100), "nofix_max_cm": round(nofix_max * 100),
+        "ends_max_cm": round(max(both) * 100, 1) if both else None,
+        "ends_mean_cm": round(sum(both) / len(both) * 100, 1) if both else None,
+        "start_bias_cm": round(sum(starts) / len(starts) * 100, 1) if starts else None,
+        "end_bias_cm": round(sum(ends) / len(ends) * 100, 1) if ends else None,
+        "n_ends": len(both),
         "points": len(errs),
     }

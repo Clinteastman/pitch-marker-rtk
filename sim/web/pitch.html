@@ -2,77 +2,96 @@
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c1a0f">
 <title>PitchRTK pitch marking</title>
 <style>
-  :root{--bg:#f4f6f2;--card:#fff;--ink:#14210f;--mute:#566150;--line:#d5dccf;--accent:#155f2c;--warn:#b3261e}
-  @media (prefers-color-scheme:dark){:root{--bg:#0f150d;--card:#1a2217;--ink:#eef3ea;--mute:#a8b4a1;--line:#2f3a2a;--accent:#7bd88f;--warn:#ff8a80}}
+  /* One screen, portrait, phone in a fixed mount: a big cue band, a moving map, a few buttons.
+     Self-contained: no fonts, scripts or images from anywhere else, so the rover can serve it. */
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,Roboto,sans-serif}
-  main{max-width:560px;margin:0 auto;padding:8px 12px 40px}
-  header{display:flex;align-items:center;gap:8px}
-  h1{font-size:18px;margin:4px 0;flex:1}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0}
-  button{font:inherit;min-height:44px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:6px 12px;font-weight:600;margin:2px}
-  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-  button:disabled{opacity:.45}
-  input{font:inherit;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
-  input[type=number]{width:5.2em}
-  .fix{font-weight:800;padding:4px 10px;border-radius:8px;font-size:14px;white-space:nowrap}
-  .q0{background:#555;color:#fff}.q1,.q2{background:#b3261e;color:#fff}.q5{background:#e0a100;color:#000}.q4{background:#1d8a3a;color:#fff}
-  .say{font-size:30px;font-weight:800;text-align:center;padding:10px 6px;border-radius:10px;margin:6px 0;line-height:1.15}
-  .say.paint{background:#1d8a3a;color:#fff}
-  .say.grey{background:#777;color:#eee}
-  .say small{display:block;font-size:15px;font-weight:700;letter-spacing:.06em;opacity:.9}
-  .row{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
-  .mute{color:var(--mute);font-size:14px;margin:4px 0}
-  .warn{color:var(--warn);font-weight:700}
-  .tag{color:var(--mute);font-size:13px;text-transform:uppercase;letter-spacing:.04em}
-  h2{font-size:19px;margin:2px 0}
-  svg{display:block;width:100%;height:auto;background:#2f7d3a;border-radius:10px;touch-action:manipulation}
-  label.chk{display:flex;gap:8px;align-items:center;font-size:14px;min-height:36px}
-  details summary{cursor:pointer;font-weight:700;min-height:32px}
+  html,body{margin:0;height:100%;background:#0c1a0f;color:#fff;font:16px/1.3 system-ui,-apple-system,Roboto,sans-serif;-webkit-text-size-adjust:100%}
+  body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;
+       padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  #top{display:flex;align-items:center;gap:8px;padding:6px 8px;background:#000;font-weight:800}
+  #step{flex:1;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fix{font-size:15px;padding:5px 10px;border-radius:8px;white-space:nowrap}
+  .q0{background:#555}.q1,.q2,.bad{background:#d50000}.q5{background:#ffb300;color:#000}.q4{background:#00a63e}
+  #cue{flex:0 0 auto;min-height:24vh;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;
+       padding:8px;border-bottom:6px solid #000}
+  #cueText{font-size:clamp(38px,12vw,76px);font-weight:900;line-height:1.02;letter-spacing:.01em}
+  #cueSub{font-size:clamp(18px,5vw,26px);font-weight:700;margin-top:6px;opacity:.95;min-height:1.2em}
+  #mapBox{position:relative;flex:1;min-height:0}
+  #map{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
+  #off{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.7);font-size:22px;font-weight:800;padding:4px 10px;border-radius:8px}
+  #note{position:absolute;left:8px;right:8px;top:8px;background:rgba(0,0,0,.8);font-size:18px;font-weight:700;padding:8px 10px;border-radius:8px;display:none;max-width:62%}
+  #bar{display:flex;gap:6px;padding:6px;background:#000}
+  button{font:inherit;font-weight:800;min-height:56px;border:2px solid #444;background:#1c1c1c;color:#fff;border-radius:12px;padding:6px 10px;flex:1}
+  button.go{background:#00a63e;border-color:#00a63e}
+  button.small{flex:0 0 auto}
+  button:active{filter:brightness(1.4)}
+  /* cue colours: one look per state, the same for every dash */
+  .c-painting{background:#087f23}
+  .c-down-soon{background:#ffb300;color:#000}
+  .c-down-now{background:#fff;color:#000;box-shadow:inset 0 0 0 10px #00c853}
+  .c-lift-now,.c-off-line,.c-no-fix-lift{background:#d50000}
+  .c-no-fix{background:#616161}
+  .c-front-up,.c-go,.c-back,.c-setup,.c-peg{background:#0d47a1}
+  .c-peg-here{background:#00c853;color:#000}
+  .c-done,.c-info{background:#263238}
+  /* the menu: link, setup and settings, out of the way while walking */
+  #menu{position:fixed;inset:0;background:#101910;overflow:auto;display:none;padding:12px 12px 40px;z-index:5}
+  #menu.open{display:block}
+  #menu h2{font-size:20px;margin:16px 0 6px}
+  #menu label{display:flex;align-items:center;gap:8px;min-height:44px;font-size:17px}
+  #menu input{font:inherit;font-size:17px;padding:8px;border-radius:8px;border:1px solid #555;background:#222;color:#fff}
+  #menu input[type=number]{width:6em}
+  #menu input[type=checkbox]{width:26px;height:26px}
+  #menu .row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+  #menu .row button{flex:1 1 40%}
+  .mute{color:#b8c4b2;font-size:15px;margin:4px 0}
+  .warn{color:#ff8a80;font-weight:800}
 </style>
 </head>
 <body>
-<main>
-<header><h1>Pitch marking</h1><span class="fix q0" id="fix">Not connected</span></header>
+<div id="top"><span id="step">Pitch marking</span><span class="fix q0" id="fix">Not connected</span></div>
+<div id="cue" class="c-info"><div id="cueText">CONNECT</div><div id="cueSub">tap Menu, then Connect</div></div>
+<div id="mapBox"><canvas id="map" aria-label="Moving map of the pitch: your line ahead, painted lines in white"></canvas>
+  <div id="off"></div><div id="note"></div></div>
+<div id="bar">
+  <button id="btPrev" class="small">Back</button>
+  <button id="btRecord" class="go">Record peg A</button>
+  <button id="btPeg">Peg here</button>
+  <button id="btNext">Next</button>
+  <button id="btMenu" class="small">Menu</button>
+</div>
 
-<section class="card" id="linkCard">
-  <details id="linkBox" open>
-    <summary>Rover link</summary>
-    <div class="row"><button id="btWs" class="primary">Connect WebSocket</button><button id="btBle">Connect Bluetooth</button></div>
-    <input id="wsUrl" aria-label="WebSocket address" style="width:100%">
-    <div class="row"><button id="btCorr">Start corrections</button>
-      <label class="chk"><input type="checkbox" id="auto"> Auto: press buttons for the simulated walker</label></div>
-    <p class="mute" id="link">Not connected.</p>
-  </details>
-</section>
+<div id="menu" role="dialog" aria-label="Menu">
+  <div class="row"><button id="btClose" class="go">Back to the map</button></div>
 
-<section class="card" id="setupCard">
-  <div class="tag">Setup</div>
-  <h2 id="setupTitle">Tie the pitch to the ground</h2>
+  <h2>Rover link</h2>
+  <label>Address <input id="wsUrl" aria-label="WebSocket address" style="flex:1;min-width:0"></label>
+  <div class="row"><button id="btWs" class="go">Connect</button><button id="btBle">Bluetooth</button><button id="btCorr">Start corrections</button></div>
+  <p class="mute" id="link">Not connected.</p>
+
+  <h2>Setup</h2>
   <div class="row">
-    <label>Length <input type="number" id="len" step="0.5"></label>
-    <label>Width <input type="number" id="wid" step="0.5"></label>
-    <label>In-goal <input type="number" id="goal" step="0.5"></label>
+    <label>Length <input type="number" id="len" step="0.5" inputmode="decimal"></label>
+    <label>Width <input type="number" id="wid" step="0.5" inputmode="decimal"></label>
+    <label>In-goal <input type="number" id="goal" step="0.5" inputmode="decimal"></label>
   </div>
-  <p class="mute">Stand the rover on peg A (left end of the first try line), press Record, then do the same on peg C (right end).</p>
-  <div class="row"><button id="btRecord" class="primary">Record peg A</button><button id="btSaved">Use saved setup</button><button id="btRedo">Redo setup</button></div>
+  <p class="mute">Push the paint wheel onto peg A (left end of the first try line), stand still, press Record. Then the same on peg C (right end).</p>
+  <div class="row"><button id="btSaved">Use saved setup</button><button id="btRedo">Redo setup</button></div>
   <p id="setupMsg" class="mute"></p>
-</section>
 
-<section class="card" id="guideCard">
-  <div class="tag" id="stepTag">-</div>
-  <h2 id="stepTitle">-</h2>
-  <div class="say grey" id="say">-</div>
-  <p class="mute" id="detail"></p>
-  <div class="row"><button id="btPrev">Back</button><button id="btPeg">Peg here</button><button id="btNext" class="primary">Next</button>
-    <button id="btZoom">Near me</button><button id="btSetup">Setup</button></div>
-  <svg id="map" viewBox="0 0 100 100" role="img" aria-label="Pitch diagram with your position"></svg>
-  <p class="mute">White: plan. Yellow: this step. Red: where paint was called for. Blue dot: you.</p>
-</section>
-</main>
+  <h2>Settings</h2>
+  <label>Paint wheel ahead of the antenna <input type="number" id="wheel" step="0.05" inputmode="decimal"> m</label>
+  <p class="mute">Measure along the way the machine goes, antenna to where the wheel touches the grass. 0 if the antenna is over the wheel. Set it before the setup pegs.</p>
+  <label><input type="checkbox" id="auto" checked> Hands-free: pegs and lines move on by themselves</label>
+  <label><input type="checkbox" id="sound" checked> Beep and buzz at PUT DOWN NOW and LIFT NOW</label>
+  <label><input type="checkbox" id="simWalker"> Simulator: let the simulated walker press buttons</label>
+  <p class="mute" id="awake">Screen awake: starts when you press Connect.</p>
+</div>
+
 <script src="pitch-layout.js"></script>
 <script src="guidance.js"></script>
 <script>
@@ -82,141 +101,302 @@ const NMEA_CH = "7aa4c24e-0001-468a-ae24-e8dd6aa3ac72";
 const RTCM_CH = "7aa4c24e-0002-468a-ae24-e8dd6aa3ac72";
 const STATUS_CH = "7aa4c24e-0003-468a-ae24-e8dd6aa3ac72";
 const FIX_TEXT = {0: "No position", 1: "GPS only", 2: "DGPS", 4: "RTK FIXED", 5: "RTK float"};
-const SAVE_KEY = "pitchRtkSetup";
+const SAVE_KEY = "pitchRtkSetup", WHEEL_KEY = "pitchRtkWheel", WS_KEY = "pitchRtkWs";
+const AHEAD_M = 12;          // the map shows about this far ahead of the wheel
 const $ = id => document.getElementById(id);
 const G = window.PitchGuidance, PL = window.PitchLayout;
-$("wsUrl").value = (location.protocol === "https:" ? "wss://" : "ws://") + (location.host || "localhost:8765") + "/rover";
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+};
+
+/* the rover serves this page, so its WebSocket is on the same host; the box can override it */
+const local = /^(localhost|127\.0\.0\.1|\[::1\]|)$/.test(location.hostname);
+$("wsUrl").value = store.get(WS_KEY) || (location.protocol === "https:" ? "wss://" : "ws://") + (location.host || "localhost:8765") + "/rover";
+$("wsUrl").onchange = () => store.set(WS_KEY, $("wsUrl").value.trim() || null);
+$("simWalker").checked = local;
+$("wheel").value = store.get(WHEEL_KEY) || 0;
 
 /* ---- the job: pitch size, steps and the guidance session ---- */
-let size = Object.assign({}, PL.UNION), session = null, zoom = false, last = null, showSetup = false;
+let size = Object.assign({}, PL.UNION), session = null, last = null, geoms = [], lineSteps = [];
 function newSession(keepFrame) {
   const frame = keepFrame && session && session.frame ? {pegs: session.frame.pegs} : null;
-  session = new G.Session({steps: PL.rugbyUnion(size), setup: PL.defaultSetup(size), auto: $("auto").checked, frame});
+  session = new G.Session({steps: PL.rugbyUnion(size), setup: PL.defaultSetup(size), auto: $("auto").checked,
+                           wheelOffset: wheelOffset(), frame});
+  geoms = session.steps.map(st => st.kind === "line" ? G.lineGeom(st) : null);
+  lineSteps = session.steps.map((st, i) => i).filter(i => geoms[i]);
 }
+function wheelOffset() { const v = parseFloat($("wheel").value); return isFinite(v) ? Math.max(-2, Math.min(2, v)) : 0; }
 for (const k of ["len", "wid", "goal"]) {
   $(k).value = size[k];
   // keep the recorded pegs: the frame is worked out again against the new width, and warns if it no longer fits
-  $(k).onchange = () => { const v = parseFloat($(k).value); if (v > 0) size[k] = v; newSession(true); render(); };
+  $(k).onchange = () => { const v = parseFloat($(k).value); if (v > 0) size[k] = v; newSession(true); update(); };
 }
+$("wheel").onchange = () => { session.wheelOffset = wheelOffset(); store.set(WHEEL_KEY, session.wheelOffset); update(); };
 $("auto").onchange = () => { session.auto = $("auto").checked; };
 newSession(false);
-const saved = () => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { return null; } };
 
 /* ---- buttons ---- */
 const now = () => Date.now();
-const esc = t => String(t).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"})[c]);
-let note = "";
+let noteTimer = 0;
+function note(text) {
+  $("note").textContent = text; $("note").style.display = text ? "block" : "none";
+  clearTimeout(noteTimer); if (text) noteTimer = setTimeout(() => note(""), 4000);
+}
 function record() {
   const r = session.record(now());
-  note = r.msg;
+  note(r.msg);
   if (session.frame) {
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify({size, pegs: session.frame.pegs})); } catch (e) {}
+    store.set(SAVE_KEY, {size, pegs: session.frame.pegs});
+    if (!session.frame.ok) openMenu(true);   // the pegs do not fit the plan: show why
   }
-  render();
+  update();
 }
 $("btRecord").onclick = record;
-$("btRedo").onclick = () => { session.resetSetup(); note = ""; render(); };
+$("btRedo").onclick = () => { session.resetSetup(); note(""); update(); };
 $("btSaved").onclick = () => {
-  const s = saved();
-  if (!s) { note = "No saved setup on this phone."; return render(); }
+  const s = store.get(SAVE_KEY);
+  if (!s) { note("No saved setup on this phone."); return; }
   size = s.size; for (const k of ["len", "wid", "goal"]) $(k).value = size[k];
-  newSession(false); session.useFrame({pegs: s.pegs}); note = "Using the saved setup."; render();
+  newSession(false); session.useFrame({pegs: s.pegs}); note("Using the saved setup."); update();
 };
-$("btSetup").onclick = () => { showSetup = !showSetup; render(); };
-$("btNext").onclick = () => { session.next(); render(); };
-$("btPrev").onclick = () => { session.prev(); render(); };
-$("btPeg").onclick = () => { note = session.markPeg(now()).msg; render(); };
-$("btZoom").onclick = () => { zoom = !zoom; $("btZoom").textContent = zoom ? "Whole pitch" : "Near me"; draw(); };
+$("btNext").onclick = () => { session.next(); update(); };
+$("btPrev").onclick = () => { session.prev(); update(); };
+$("btPeg").onclick = () => { note(session.markPeg(now()).msg); update(); };
+function openMenu(on) { $("menu").classList.toggle("open", on); if (!on) update(); }
+$("btMenu").onclick = () => openMenu(true);
+$("btClose").onclick = () => openMenu(false);
 
 /* ---- simulator only: the walker asks for buttons, and gets the screen ---- */
 function simMessage(text) {
   let m; try { m = JSON.parse(text); } catch (e) { return; }
-  if (!$("auto").checked || !m.walker) return;
+  if (!$("simWalker").checked || !m.walker) return;
   if (m.walker === "record" && !session.frame) record();
-  if (m.walker === "next") { session.next(); render(); }
+  // "next" for a step already left (hands-free moved on by itself) is ignored, so nothing is skipped
+  if (m.walker === "next" && (m.step == null || m.step === session.index)) { session.next(); update(); }
 }
-function sendScreen(sc) { if (wsLink && wsLink.readyState === 1) wsLink.send(JSON.stringify({screen: sc})); }
+function sendScreen(sc) {
+  if ($("simWalker").checked && wsLink && wsLink.readyState === 1) wsLink.send(JSON.stringify({screen: sc}));
+}
 
-/* ---- every new position: work out the screen and draw it ---- */
-function onText(text) { session.feed(text, now()); render(); }
+/* ---- sound and buzz at the moments that matter; the audio needs a tap to start (Connect) ---- */
+let audio = null;
+function startAudio() {
+  try { if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === "suspended") audio.resume(); } catch (e) { audio = null; }
+}
+function beep(freq, times) {
+  if (!audio || !$("sound").checked) return;
+  for (let i = 0; i < times; i++) {
+    const t = audio.currentTime + i * 0.18, o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; o.type = "square";
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.15);
+  }
+}
+function buzz(pattern) {
+  if (!$("sound").checked || !navigator.vibrate) return;
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;   // phones only buzz after a tap
+  try { navigator.vibrate(pattern); } catch (e) {}
+}
+let lastCue = "";
+function alertOn(cls) {
+  if (cls === lastCue) return;
+  lastCue = cls;
+  if (cls === "c-down-now") { beep(1200, 1); buzz(200); }
+  else if (cls === "c-lift-now" || cls === "c-no-fix-lift") { beep(700, 2); buzz([120, 80, 120]); }
+}
+
+/* ---- keep the screen on: the Wake Lock API where there is one (it needs https or localhost),
+   otherwise a tiny muted video playing in a loop, which most phones treat as "something is playing".
+   Not tried on a real iPhone yet: if the screen still goes off, set Auto-Lock to Never. ---- */
+let wake = null, wakeVideo = null;
+async function keepAwake() {
+  if ("wakeLock" in navigator && window.isSecureContext) {
+    try {
+      wake = await navigator.wakeLock.request("screen");
+      wake.addEventListener("release", () => { wake = null; });
+      $("awake").textContent = "Screen awake: wake lock on.";
+      return;
+    } catch (e) { /* fall through to the video */ }
+  }
+  try {
+    if (!wakeVideo) {
+      const c = document.createElement("canvas"); c.width = c.height = 2;
+      const cx = c.getContext("2d"); cx.fillRect(0, 0, 2, 2);
+      wakeVideo = document.createElement("video");
+      wakeVideo.muted = true; wakeVideo.loop = true; wakeVideo.setAttribute("playsinline", ""); wakeVideo.setAttribute("muted", "");
+      wakeVideo.style.cssText = "position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;left:0;top:0";
+      wakeVideo.srcObject = c.captureStream(1);
+      document.body.appendChild(wakeVideo);
+      setInterval(() => { cx.fillStyle = cx.fillStyle === "#000000" ? "#010101" : "#000000"; cx.fillRect(0, 0, 2, 2); }, 1000);
+    }
+    await wakeVideo.play();
+    $("awake").textContent = "Screen awake: no wake lock here (it needs https), using a muted video instead. Untested on iPhone: if the screen goes off, set Auto-Lock to Never.";
+  } catch (e) {
+    $("awake").innerHTML = "<span class='warn'>Screen awake: not available. Set the phone's Auto-Lock to Never.</span>";
+  }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && (wake === null && link)) keepAwake(); });
+
+/* ---- every new position: work out the screen once, then draw it ---- */
+function onText(text) { session.feed(text, now()); update(); }
 setInterval(() => {   // grey out at once if the rover goes quiet
   const p = session.reader.pos;
-  if (p && now() - p.t > G.STALE_MS) render();
+  if (p && now() - p.t > G.STALE_MS) update();
 }, 250);
 
-function render() {
+const cmText = m => Math.round(Math.abs(m) * 100) + " cm";
+function update() {
   const sc = last = session.screen(now());
   sendScreen(sc);
-  const q = session.reader.pos && sc.fresh ? sc.q : 0;
-  $("fix").textContent = link ? (FIX_TEXT[q] || "Quality " + q) : "Not connected";
-  $("fix").className = "fix q" + q;
-  const setup = sc.mode === "setup";
-  $("setupCard").style.display = setup || showSetup || !session.frame.ok ? "" : "none";
-  $("btRecord").textContent = "Record peg " + (setup ? sc.setupName : session.setup[0].name);
-  let msg = note;
+  const q = session.reader.pos && sc.fresh ? sc.q : 0, setup = sc.mode === "setup";
+  const badSetup = session.frame && !session.frame.ok;
+  $("fix").textContent = !link ? "Not connected" : badSetup ? "CHECK SETUP" : (FIX_TEXT[q] || "Quality " + q);
+  $("fix").className = "fix " + (link && badSetup ? "bad" : "q" + (link ? q : 0));
+
+  // the one big cue
+  const cue = !link ? {state: "info", text: "CONNECT", sub: "tap Menu, then Connect"} : sc.cue || {state: "info", text: "", sub: ""};
+  let cls = "c-" + cue.state;
+  if (cue.state === "no-fix" && cue.text === "LIFT NOW") cls = "c-no-fix-lift";
+  $("cue").className = cls;
+  $("cueText").textContent = cue.text;
+  $("cueSub").textContent = cue.sub || "";
+  alertOn(cls);
+
+  // top bar: where in the job
+  if (setup) $("step").textContent = "Setup: peg " + sc.setupName;
+  else {
+    const n = lineSteps.indexOf(sc.step);
+    $("step").textContent = (n >= 0 ? "Line " + (n + 1) + "/" + lineSteps.length + ": " : sc.kind === "peg" ? "Pegs: " : "") + sc.title;
+  }
+  // small secondary number: how far the wheel is off the line
+  const marking = sc.mode === "line" && sc.phase !== "approach" && sc.off != null && sc.ok;
+  $("off").style.display = marking ? "" : "none";
+  if (marking) $("off").textContent = Math.abs(sc.off) < 0.005 ? "on line" : cmText(sc.off) + (sc.off > 0 ? " right" : " left");
+
+  // buttons: Record during setup, otherwise small manual ones (hands-free needs none)
+  $("btRecord").style.display = setup ? "" : "none";
+  $("btRecord").textContent = "Record peg " + (setup ? sc.setupName : "");
+  $("btPeg").style.display = !setup && sc.kind === "peg" && !$("auto").checked ? "" : "none";
+  $("btPrev").style.display = $("btNext").style.display = setup ? "none" : "";
+
+  let msg = "";
   if (session.frame) {
     const f = session.frame;
     msg = "Pegs " + f.measured.toFixed(3) + " m apart, plan says " + f.expected.toFixed(3) + " m (" + (f.diff >= 0 ? "+" : "") + (f.diff * 100).toFixed(1) + " cm).";
     if (!f.ok) msg = "<span class='warn'>Check the pegs: more than " + G.SETUP_TOL * 100 + " cm out. " + msg + " Redo the setup, or check the width.</span>";
-  }
+  } else msg = "Not set up yet: " + session.recorded.length + " of 2 pegs recorded.";
   $("setupMsg").innerHTML = msg;
-  $("btSaved").style.display = saved() ? "" : "none";
-
-  $("stepTag").textContent = setup ? "Setup" : "Step " + (sc.step + 1) + " of " + sc.steps + " · " + (sc.kind === "line" ? "Painting" : sc.kind === "peg" ? "Pegs" : "");
-  $("stepTitle").textContent = setup ? "Record peg " + sc.setupName : sc.title;
-  const paintWord = sc.mode === "line" && sc.phase !== "approach" ? (sc.paint ? "PAINT ON" : "PAINT OFF") : "";
-  $("say").innerHTML = (paintWord ? "<small>" + paintWord + "</small>" : "") + esc(sc.say);
-  $("say").className = "say " + (sc.paint ? "paint" : !sc.ok ? "grey" : "");
-  let d = "";
-  if (sc.mode === "line" && sc.along != null) {
-    d = sc.along.toFixed(2) + " m along, " + sc.len.toFixed(2) + " m line.";
-    if (sc.phase === "mark" && sc.nextChange != null && sc.ok) d += " Paint " + (sc.paint ? "OFF" : "ON") + " in " + sc.nextChange.toFixed(1) + " m.";
-  } else if (sc.mode === "peg" && sc.left != null) d = sc.left + " peg" + (sc.left > 1 ? "s" : "") + " to go in this step.";
-  if (session.frame && !session.frame.ok) d += " Setup pegs did not match the plan.";
-  $("detail").textContent = d;
-  $("btPeg").style.display = sc.kind === "peg" && !setup ? "" : "none";
-  $("btPrev").style.display = $("btNext").style.display = setup ? "none" : "";
-  $("btSetup").textContent = session.frame ? "Setup " + (session.frame.diff >= 0 ? "+" : "") + (session.frame.diff * 100).toFixed(1) + " cm" : "Setup";
-  draw();
+  $("btSaved").style.display = store.get(SAVE_KEY) ? "" : "none";
+  want();
 }
 
-/* ---- pitch diagram: pitch metres, y up ---- */
+/* ---- the map: heading-up, the wheel near the bottom, about 12 m ahead ---- */
+const cv = $("map"), ctx = cv.getContext("2d");
+let wanted = false, lastPos = null, lastHeading = 0;
+function want() { if (!wanted) { wanted = true; requestAnimationFrame(draw); } }
+window.addEventListener("resize", want);
+
 function draw() {
-  const sc = last, svg = $("map"), s = size, steps = session.steps;
-  let vb = [-14, -16, s.wid + 28, s.len + 2 * s.goal + 12];
-  const me = sc && sc.pos;
-  if (zoom && me) vb = [me[0] - 6, me[1] - 8, 12, 16];
-  const [vx, vy, vw, vh] = vb, u = vw / 100;
-  const Y = y => 2 * vy + vh - y;   // flip: first try line at the bottom
-  svg.setAttribute("viewBox", vb.join(" "));
-  const el = [];
-  const pl = (pts, colour, w) => el.push(`<polyline points="${pts.map(p => p[0].toFixed(3) + "," + Y(p[1]).toFixed(3)).join(" ")}" fill="none" stroke="${colour}" stroke-width="${w * u}" stroke-linecap="round"/>`);
-  const dot = (p, r, fill) => el.push(`<circle cx="${p[0]}" cy="${Y(p[1])}" r="${r * u}" fill="${fill}" stroke="#000" stroke-width="${0.3 * u}"/>`);
-  steps.forEach((st, i) => {
-    if (st.kind !== "line") return;
-    const g = G.lineGeom(st), cur = sc && sc.step === i && sc.mode !== "setup";
-    for (const [a, b] of g.runs) pl([[g.a[0] + g.ux * a, g.a[1] + g.uy * a], [g.a[0] + g.ux * b, g.a[1] + g.uy * b]], cur ? "#ffd400" : "rgba(255,255,255,.55)", cur ? 1.4 : 0.8);
+  wanted = false;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#14361b"; ctx.fillRect(0, 0, W, H);
+  const sc = last;
+  if (!sc) return;
+  if (sc.mode === "setup" || !session.frame) {
+    whole({x: 10, y: 10, w: W - 20, h: H - 20}, sc, true);
+    return;
+  }
+  if (sc.pos) { lastPos = sc.pos; if (sc.heading != null) lastHeading = sc.heading; }
+  const me = lastPos;
+  if (!me) { whole({x: 10, y: 10, w: W - 20, h: H - 20}, sc, false); return; }
+  const cx = W / 2, cy = H * 0.74, k = (cy - 8) / AHEAD_M;
+  const h = lastHeading * Math.PI / 180, sh = Math.sin(h), ch = Math.cos(h);
+  // pitch metres to the screen: forward is up, the person's right is right
+  const S = p => { const dx = p[0] - me[0], dy = p[1] - me[1]; return [cx + (dx * ch - dy * sh) * k, cy - (dx * sh + dy * ch) * k]; };
+  const seg = (a, b, colour, w, dash) => {
+    const p = S(a), q = S(b);
+    ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
+    ctx.strokeStyle = colour; ctx.lineWidth = w; ctx.setLineDash(dash || []); ctx.stroke();
+  };
+  ctx.lineCap = "round";
+  const at = (g, d) => [g.a[0] + g.ux * d, g.a[1] + g.uy * d];
+  // every line, faint; the line being marked now, bold
+  geoms.forEach((g, i) => {
+    if (!g || i === sc.step) return;
+    for (const [a, b] of g.runs) seg(at(g, a), at(g, b), "rgba(255,255,255,.28)", Math.max(2, 0.1 * k));
   });
-  const trail = session.trail;   // paint called for, drawn as short strokes, broken between steps
-  let stroke = [];
-  for (let i = 0; i < trail.length; i++) {
-    const p = trail[i], prev = trail[i - 1];
-    if (prev && (prev[2] !== p[2] || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 0.5)) { if (stroke.length > 1) pl(stroke, "#e53935", 0.9); stroke = []; }
-    stroke.push(p);
+  const g = geoms[sc.step];
+  if (g) {
+    seg(g.a, g.b, "rgba(255,212,0,.45)", 2, [6, 8]);                       // the line itself, gaps too
+    for (const [a, b] of g.runs) seg(at(g, a), at(g, b), "#ffd400", Math.max(10, 0.3 * k));   // where paint goes
   }
-  if (stroke.length > 1) pl(stroke, "#e53935", 0.9);
-  steps.forEach((st, i) => (st.pts || []).forEach(([name, p], j) => {
-    const done = session.marked[i + "." + j];
-    dot(p, 0.7, done ? "#fff" : "rgba(255,255,255,.25)");
+  // what has been painted: solid white, as wide as the bold line, so a done part reads white
+  ctx.setLineDash([]); ctx.strokeStyle = "#fff"; ctx.lineWidth = Math.max(10, 0.3 * k);
+  const tr = session.trail, far = (AHEAD_M + 6) * (AHEAD_M + 6);
+  ctx.beginPath();
+  let open = false;
+  for (let i = 0; i < tr.length; i++) {
+    const p = tr[i], prev = tr[i - 1];
+    const near = (p[0] - me[0]) ** 2 + (p[1] - me[1]) ** 2 < far;
+    const brk = !prev || prev[2] !== p[2] || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 0.5;
+    if (!near) { open = false; continue; }
+    const s = S(p);
+    if (brk || !open) ctx.moveTo(s[0], s[1]); else ctx.lineTo(s[0], s[1]);
+    open = true;
+  }
+  ctx.stroke();
+  // pegs: to do (hollow), done (white); the one to go to now, a big ring
+  session.steps.forEach((st, i) => (st.pts || []).forEach(([, p], j) => {
+    const s = S(p), done = session.marked[i + "." + j];
+    ctx.beginPath(); ctx.arc(s[0], s[1], 7, 0, 7);
+    ctx.fillStyle = done ? "#fff" : "rgba(0,0,0,.3)"; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
   }));
-  for (const sp of session.setup) dot(sp.pt, 1.1, session.frame ? "#fff" : "#ffd400");
-  if (sc && sc.target) dot(sc.target, 1.0, "#ffd400");
-  if (sc && sc.mode === "line" && sc.start && sc.phase === "approach") dot(sc.start, 0.8, "#ffd400");
-  if (me) {
-    if (sc.target && sc.dist > 0.05) pl([me, sc.target], "#ffd400", 0.4);
-    dot(me, 1.3, sc.ok ? "#1e88e5" : "#9e9e9e");
+  if (sc.target) {
+    const s = S(sc.target);
+    seg(me, sc.target, "rgba(255,212,0,.8)", 3, [8, 8]);
+    ctx.setLineDash([]); ctx.beginPath(); ctx.arc(s[0], s[1], 16, 0, 7); ctx.lineWidth = 5; ctx.strokeStyle = "#ffd400"; ctx.stroke();
   }
-  svg.innerHTML = el.join("");
+  // the machine: a wheel on the paint point, pointing the way it goes
+  const live = sc.ok && sc.pos;
+  ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(cx, cy - 34); ctx.lineTo(cx - 16, cy - 8); ctx.lineTo(cx + 16, cy - 8); ctx.closePath();
+  ctx.fillStyle = live ? "#29b6f6" : "#9e9e9e"; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, 10, 0, 7); ctx.fillStyle = sc.cue && G.WHEEL_DOWN.includes(sc.cue.state) ? "#fff" : live ? "#29b6f6" : "#9e9e9e";
+  ctx.fill(); ctx.stroke();
+  // a whole-pitch overview in the corner
+  const iw = Math.min(W * 0.3, 150), ih = iw * (size.len + 2 * size.goal + 8) / (size.wid + 8);
+  whole({x: W - iw - 8, y: 8, w: iw, h: Math.min(ih, H * 0.45)}, sc, false, true);
+}
+
+/* the whole pitch, first try line at the bottom: the overview inset, and the setup view */
+function whole(r, sc, big, inset) {
+  const s = size, pad = 4, x0 = -pad, y0 = -s.goal - pad, ww = s.wid + 2 * pad, hh = s.len + 2 * s.goal + 2 * pad;
+  const k = Math.min(r.w / ww, r.h / hh), ox = r.x + (r.w - ww * k) / 2, oy = r.y + (r.h + hh * k) / 2;
+  const S = p => [ox + (p[0] - x0) * k, oy - (p[1] - y0) * k];
+  if (inset) { ctx.fillStyle = "rgba(0,0,0,.65)"; ctx.fillRect(ox - 4, oy - hh * k - 4, ww * k + 8, hh * k + 8); }
+  ctx.setLineDash([]); ctx.lineCap = "round";
+  const line = (a, b, colour, w) => { const p = S(a), q = S(b); ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.strokeStyle = colour; ctx.lineWidth = w; ctx.stroke(); };
+  geoms.forEach((g, i) => {
+    if (!g) return;
+    const cur = sc && sc.step === i && sc.mode !== "setup", done = sc && i < sc.step && sc.mode !== "setup";
+    for (const [a, b] of g.runs) line([g.a[0] + g.ux * a, g.a[1] + g.uy * a], [g.a[0] + g.ux * b, g.a[1] + g.uy * b],
+      cur ? "#ffd400" : done ? "#fff" : "rgba(255,255,255,.35)", cur ? 3 : done ? 2 : 1);
+  });
+  const dot = (p, rad, fill) => { const q = S(p); ctx.beginPath(); ctx.arc(q[0], q[1], rad, 0, 7); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#000"; ctx.stroke(); };
+  if (big) {
+    session.setup.forEach((sp, i) => {
+      const next = sc && sc.mode === "setup" && sc.setupIdx === i;
+      dot(sp.pt, next ? 14 : 9, next ? "#ffd400" : i < session.recorded.length ? "#fff" : "rgba(255,255,255,.4)");
+      const q = S(sp.pt);
+      ctx.fillStyle = "#fff"; ctx.font = "800 22px system-ui,sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("peg " + sp.name, q[0], q[1] + 40);
+    });
+  }
+  if (sc && sc.pos) dot(sc.pos, inset ? 5 : 8, "#29b6f6");
 }
 
 /* ---- transports, as in the test page (index.html): one rover link at a time ---- */
@@ -228,26 +408,31 @@ function newLink(close) {
   link = {close};
   return link;
 }
-function linkDown(me, text) { if (link !== me) return; link = null; writeRtcm = null; wsLink = null; linkText(text); render(); }
+function linkDown(me, text) { if (link !== me) return; link = null; writeRtcm = null; wsLink = null; linkText(text); update(); }
 function handleStatus(dv) { if (dv.byteLength >= 14) { const m = dv.getUint16(10, true); mtu = m === 0 ? 4096 : m; } }
 
 $("btWs").onclick = () => {
-  const ws = new WebSocket($("wsUrl").value);
+  startAudio(); keepAwake();
+  let ws;
+  try { ws = new WebSocket($("wsUrl").value.trim()); } catch (e) { linkText("Bad address: " + e.message); return; }
   const me = newLink(() => ws.close());
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => { if (link !== me) return; wsLink = ws; linkText("WebSocket connected."); writeRtcm = async b => ws.send(b); $("linkBox").open = false; render(); };
+  ws.onopen = () => { if (link !== me) return; wsLink = ws; linkText("Connected to " + $("wsUrl").value.trim() + "."); writeRtcm = async b => ws.send(b); openMenu(false); };
   ws.onmessage = e => {
     if (link !== me) return;
     if (typeof e.data !== "string") return handleStatus(new DataView(e.data));
     if (e.data[0] === "{") return simMessage(e.data);   // simulator only
     onText(e.data);
   };
-  ws.onclose = () => linkDown(me, "WebSocket closed.");
-  ws.onerror = () => { if (link === me) linkText("WebSocket error. Is the simulator running?"); };
+  ws.onclose = () => linkDown(me, "Connection closed.");
+  ws.onerror = () => { if (link === me) linkText("Could not connect. Is the phone on the rover's hotspot, and the address right?"); };
+  update();
 };
 
+/* Bluetooth is optional: Chrome on Android or a PC, over https or localhost */
 $("btBle").onclick = async () => {
-  if (!navigator.bluetooth) { linkText("No Web Bluetooth here. Use Chrome on Android or a PC, over https or localhost."); return; }
+  startAudio(); keepAwake();
+  if (!navigator.bluetooth) { linkText("No Web Bluetooth here. Use Connect (WebSocket) instead."); return; }
   try {
     const dev = await navigator.bluetooth.requestDevice({filters: [{services: [SERVICE]}]});
     const me = newLink(() => { if (dev.gatt.connected) dev.gatt.disconnect(); });
@@ -261,7 +446,7 @@ $("btBle").onclick = async () => {
     if (link !== me) return;
     handleStatus(await st.readValue());
     writeRtcm = b => rt.writeValueWithoutResponse(b);
-    linkText("Bluetooth connected to " + (dev.name || "rover") + "."); $("linkBox").open = false;
+    linkText("Bluetooth connected to " + (dev.name || "rover") + "."); openMenu(false);
   } catch (e) { linkText("Bluetooth: " + e.message); }
 };
 
@@ -275,7 +460,7 @@ async function pump() {
 }
 $("btCorr").onclick = () => {
   if (corrWs) { corrWs.close(); return; }
-  corrWs = new WebSocket($("wsUrl").value.replace(/\/rover$/, "/corrections"));
+  corrWs = new WebSocket($("wsUrl").value.trim().replace(/\/rover$/, "/corrections"));
   corrWs.binaryType = "arraybuffer";
   corrWs.onopen = () => { $("btCorr").textContent = "Stop corrections"; };
   corrWs.onmessage = e => {
@@ -287,7 +472,7 @@ $("btCorr").onclick = () => {
   };
   corrWs.onclose = () => { corrWs = null; queue.length = 0; $("btCorr").textContent = "Start corrections"; };
 };
-render();
+update();
 </script>
 </body>
 </html>

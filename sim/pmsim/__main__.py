@@ -174,6 +174,8 @@ def main(argv=None):
     k.add_argument("--length", type=float, default=100.0, help="try line to try line, metres")
     k.add_argument("--width", type=float, default=70.0)
     k.add_argument("--in-goal", type=float, default=10.0)
+    k.add_argument("--wheel-offset", type=float, default=0.0, help="paint wheel this far ahead of the antenna, metres")
+    k.add_argument("--no-tip", action="store_true", help="the machine does not tip back when the front is lifted")
     k.add_argument("--json", help="also save the full results here")
 
     s = sub.add_parser("sourcetable", help="list a caster's mountpoints nearest a place (no login)")

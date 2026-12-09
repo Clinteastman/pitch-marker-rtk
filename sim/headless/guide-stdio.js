@@ -3,11 +3,11 @@
    python -m pmsim mark starts this with Node and talks to it in JSON lines,
    one request, one reply, in lock step with simulated time:
 
-     {"op":"init","size":{"len":100,"wid":70,"goal":10},"auto":true}
+     {"op":"init","size":{"len":100,"wid":70,"goal":10},"auto":true,"wheelOffset":0}
          -> {"steps":[...], "geoms":{"<step>":{"len","runs","from","to"}}, "setup":[...]}
      {"op":"tick","t":<ms>,"nmea":"<sentences>"}  -> {"screen":{...}, "marks":[{"key","target","measured"}]}
      {"op":"record","t":<ms>}                     -> {"ok","msg","frame":{"measured","expected","diff","ok"}|null}
-     {"op":"next"}                                -> {"step"}
+     {"op":"next","step":<n>}                     -> {"step"}   (only moves on if still on step n)
 */
 "use strict";
 const path = require("path");
@@ -20,7 +20,7 @@ let session = null;
 function handle(msg) {
   if (msg.op === "init") {
     const steps = L.rugbyUnion(msg.size), setup = L.defaultSetup(msg.size);
-    session = new G.Session({steps, setup, auto: !!msg.auto});
+    session = new G.Session({steps, setup, auto: !!msg.auto, wheelOffset: msg.wheelOffset || 0});
     const geoms = {};
     steps.forEach((s, i) => { if (s.kind === "line") { const g = G.lineGeom(s); geoms[i] = {len: g.len, runs: g.runs, from: g.a, to: g.b}; } });
     return {steps, geoms, setup};
@@ -39,7 +39,8 @@ function handle(msg) {
     const r = session.record(msg.t), f = session.frame;
     return Object.assign(r, {frame: f ? {measured: f.measured, expected: f.expected, diff: f.diff, ok: f.ok, headingDeg: f.headingDeg} : null});
   }
-  if (msg.op === "next") { session.next(); return {step: session.index}; }
+  // "next" for a step already left (hands-free moved on by itself) is ignored, so nothing is skipped
+  if (msg.op === "next") { if (msg.step == null || msg.step === session.index) session.next(); return {step: session.index}; }
   throw new Error("unknown op " + msg.op);
 }
 

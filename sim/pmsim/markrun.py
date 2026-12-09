@@ -20,7 +20,7 @@ from . import rtcm
 from .engine import Rover
 from .geo import Origin
 from .scoring import score_line
-from .walker import Walker
+from .walker import WHEEL_DOWN, Walker
 
 SIM_DIR = Path(__file__).resolve().parents[1]
 GUIDE_JS = SIM_DIR / "headless" / "guide-stdio.js"
@@ -61,21 +61,21 @@ class NodeGuide:
 
 
 def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -2.0, 50.0),
-            limit_s=4 * 3600, dt=0.1, outages=OUTAGES, walker=None):
+            limit_s=4 * 3600, dt=0.1, outages=OUTAGES, walker=None, wheel_offset=0.0, tip=True):
     """Mark the pitch once. Returns a result dict (see score())."""
     size = size or {"len": 100, "wid": 70, "goal": 10}
-    walker = walker or Walker(seed=seed)
+    walker = walker or Walker(seed=seed, antenna_offset=wheel_offset, tip=tip)
     rover = Rover(walker, origin=origin, heading=heading, mode=mode, mtu=0, seed=seed + 1000)
     guide = NodeGuide()
     wall0 = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
     try:
-        init = guide.call(op="init", size=size, auto=True)
+        init = guide.call(op="init", size=size, auto=True, wheelOffset=wheel_offset)
         steps = init["steps"]
         geoms = {int(k): v for k, v in init["geoms"].items()}
         strokes = {}          # step -> [stroke], stroke = [(x, y, fixed)]
         stroke = None
         pegs, frame = [], None
-        bad_paint = 0         # screens that said paint without an RTK fix: must stay 0
+        bad_paint = 0         # screens that said paint, or wheel down, without an RTK fix: must stay 0
         walked = 0.0
         last_xy = (walker.x, walker.y)
         sent = -1
@@ -87,7 +87,8 @@ def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -
             text, _ = rover.step(t, wall=wall0 + timedelta(seconds=t), now=t)
             r = guide.call(op="tick", t=round(t * 1000), nmea=text or "")
             s = r["screen"]
-            if s.get("paint") and not (s["ok"] and s["q"] == 4):
+            wheel_down = (s.get("cue") or {}).get("state") in WHEEL_DOWN
+            if (s.get("paint") or wheel_down) and not (s["ok"] and s["q"] == 4):
                 bad_paint += 1
             for m in r["marks"]:
                 tx, ty = m["target"]
@@ -101,7 +102,7 @@ def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -
                 elif rr["frame"]:
                     frame = rr["frame"]
             elif walker.intent == "next":
-                guide.call(op="next")
+                guide.call(op="next", step=walker.intent_step)
 
             walked += math.dist(last_xy, (walker.x, walker.y))
             last_xy = (walker.x, walker.y)
@@ -140,9 +141,18 @@ def summarise(lines, pegs):
         "dashes": sum(ln["dashes"] for ln in lines), "missed": sum(ln["missed"] for ln in lines),
         "nofix_cm": sum(ln["nofix_cm"] for ln in lines),
         "nofix_max_cm": max(ln["nofix_max_cm"] for ln in lines),
+        "ends_max_cm": max((ln["ends_max_cm"] or 0) for ln in lines),
+        "ends_mean_cm": _wmean(lines, "ends_mean_cm", "n_ends"),
+        "start_bias_cm": _wmean(lines, "start_bias_cm", "n_ends"),
+        "end_bias_cm": _wmean(lines, "end_bias_cm", "n_ends"),
         "unpainted_lines": sum(1 for ln in lines if not ln["points"]),
         "pegs": len(pegs), "peg_max_cm": max((p["err_cm"] for p in pegs), default=None),
     }
+
+
+def _wmean(lines, key, weight):
+    w = sum(ln[weight] for ln in lines if ln[key] is not None)
+    return round(sum(ln[key] * ln[weight] for ln in lines if ln[key] is not None) / w, 1) if w else None
 
 
 # ---- reports ----
@@ -159,13 +169,15 @@ def table(results):
     for i, ln in enumerate(results[0]["lines"]):
         cells = [f"{_f(r['lines'][i]['max_cm'])} / {_f(r['lines'][i]['mean_cm'])}" for r in results]
         out.append(f"| {ln['title']} | " + " | ".join(cells) + " |")
-    out += ["", "| Mode | Max cm | Mean cm | Gaps (total cm) | Overspray cm | Missed dashes | Paint with no fix cm (longest)"
-                " | Paint called with no fix | Pegs (worst cm) | Time min | Walked m | Setup pegs off by cm |",
-            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    out += ["", "| Mode | Max cm | Mean cm | Dash ends max / mean cm | Put down / lift bias cm | Gaps (total cm)"
+                " | Overspray cm | Missed dashes | Paint with no fix cm (longest) | Paint called with no fix"
+                " | Pegs (worst cm) | Time min | Walked m | Setup pegs off by cm |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         s = r["summary"]
         setup = f"{r['frame']['diff'] * 100:+.1f}" if r["frame"] else "-"
-        out.append(f"| {r['mode']} | {_f(s['max_cm'])} | {_f(s['mean_cm'])} | {s['gaps']} ({s['gap_cm']}) | {s['over_cm']}"
+        out.append(f"| {r['mode']} | {_f(s['max_cm'])} | {_f(s['mean_cm'])} | {_f(s['ends_max_cm'])} / {_f(s['ends_mean_cm'])}"
+                   f" | {_f(s['start_bias_cm'])} / {_f(s['end_bias_cm'])} | {s['gaps']} ({s['gap_cm']}) | {s['over_cm']}"
                    f" | {s['missed']} of {s['dashes']} | {s['nofix_cm']} ({s['nofix_max_cm']}) | {r['bad_paint']} | {s['pegs']} ({_f(s['peg_max_cm'])})"
                    f" | {r['minutes']} | {r['walked_m']} | {setup} |")
     return "\n".join(out)
@@ -174,7 +186,7 @@ def table(results):
 def main(args):
     results = []
     for mode in args.modes.split(","):
-        res = run_job(mode=mode.strip(), seed=args.seed, heading=args.heading,
+        res = run_job(mode=mode.strip(), seed=args.seed, heading=args.heading, wheel_offset=args.wheel_offset, tip=not args.no_tip,
                       size={"len": args.length, "wid": args.width, "goal": args.in_goal})
         results.append(res)
         s = res["summary"]

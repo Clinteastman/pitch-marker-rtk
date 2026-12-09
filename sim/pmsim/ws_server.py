@@ -33,7 +33,7 @@ class WsSink:
         await self.ws.send_bytes(data)
 
     async def send_sim(self, text):
-        """Simulator only, never on Bluetooth: a JSON text frame such as {"walker": "record"}."""
+        """Simulator only, never on Bluetooth: a JSON text frame such as {"walker": "record", "step": null}."""
         await self.ws.send_str(text)
 
 

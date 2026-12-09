@@ -22,6 +22,8 @@ def check_common(r):
     assert s["missed"] == 0, "a dash was missed"
     assert s["max_cm"] < 15 and s["mean_cm"] < 4
     assert s["pegs"] == 23 and s["peg_max_cm"] < 8
+    # painted ends land near the planned ends (the walker reacts 0.4 s, give or take, after the cue)
+    assert s["ends_mean_cm"] < 20 and abs(s["start_bias_cm"]) < 25 and abs(s["end_bias_cm"]) < 25
     return s
 
 
@@ -39,3 +41,10 @@ def test_paint_stops_when_the_fix_goes(mode):
     # the phone can only tell the person: each loss costs no more than a reaction time of paint
     assert s["nofix_max_cm"] < 100
     assert s["nofix_cm"] > 0           # the fix really did drop mid-line
+
+
+def test_wheel_ahead_of_the_antenna():
+    # paint wheel 30 cm in front of the antenna: setup, pegs and lines all use the wheel
+    r = run_job(mode="fixed", seed=3, wheel_offset=0.3)
+    s = check_common(r)
+    assert abs(r["frame"]["diff"]) < 0.05

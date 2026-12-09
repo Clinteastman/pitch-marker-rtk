@@ -105,7 +105,7 @@ Do not hammer RTK2go: it bans addresses that send it requests it does not like.
 
 ## Pitch marking prototype
 
-A whole marking job, end to end on the PC: tie the pitch to the ground with two pegs, then step through every peg and line of a rugby union pitch with live guidance. A simulated person can walk it for you, steered only by the screen.
+A whole marking job, end to end on the PC: tie the pitch to the ground with two pegs, then go through every peg and line of a rugby union pitch with live guidance. A simulated person can walk it for you, steered only by the screen.
 
 **It proves the guidance logic, not the accuracy.** The rover's noise and the person are both models.
 
@@ -115,9 +115,39 @@ A whole marking job, end to end on the PC: tie the pitch to the ground with two 
 .venv\Scripts\python -m pmsim rover --path walk --mode realistic
 ```
 
-Open <http://localhost:8765/pitch.html> (works at phone size). Tick **Auto** so the page presses Record and Next for the simulated walker, press **Connect WebSocket**, then **Start corrections** (realistic mode stays on GPS only until corrections arrive). The walker goes to peg A, then peg C, then follows the job. **Next** skips ahead; **Near me** zooms the diagram.
+Open <http://localhost:8765/pitch.html> at phone size. Press **Menu**, then **Connect**, then **Start corrections** (realistic mode stays on GPS only until corrections arrive). The walker goes to peg A and peg C, the page records them, then the walker follows the job on its own. **Next** skips ahead.
 
-Without Auto you press the buttons yourself. With `--path walk` the walker waits until the page connects.
+On localhost the box "Simulator: let the simulated walker press buttons" is ticked, so the walker can press Record and Next. With `--path walk` the walker waits until the page connects.
+
+### The screen
+
+Made for a phone in a fixed mount on the machine, portrait, read at arm's length in daylight. No touching while walking.
+
+- **One big cue band** at the top, the same for every dash: `PUT DOWN in 1.5 m` (amber), `PUT DOWN NOW` (white, green edge), `PAINTING` (green), `LIFT FRONT in 3.2 m` (green), `LIFT NOW` (red). It beeps once at PUT DOWN NOW and twice at LIFT NOW, and buzzes where the phone can (Android; iPhones do not let web pages buzz). The machine is a transfer-wheel marker with no lever: you lift the front to stop painting.
+- **A moving map** below it, heading-up like a sat-nav, about 12 m ahead. All lines faint, the line being painted now bold yellow, what is already painted solid white. The machine is drawn at the paint wheel.
+- **How far off the line** only as a small number in the corner ("3 cm left").
+- **A whole-pitch overview** in the corner, showing the lines done.
+- **Hands-free** (on by default): pegs are marked when you stand still on them, and the next line comes up when a line is done.
+- **Menu**: rover link, pitch size, setup, wheel offset and settings.
+
+| Setup | Peg | PUT DOWN in | PUT DOWN NOW |
+|---|---|---|---|
+| ![setup](screenshots/1-setup.jpg) | ![peg](screenshots/2-peg.jpg) | ![put down in](screenshots/3-put-down-soon.jpg) | ![put down now](screenshots/4-put-down-now.jpg) |
+
+| LIFT FRONT in | LIFT NOW | Menu |
+|---|---|---|
+| ![lift front in](screenshots/5-lift-front-in.jpg) | ![lift now](screenshots/6-lift-now.jpg) | ![menu](screenshots/7-menu.jpg) |
+
+Checked in Chrome at iPhone (390 x 844) and Android (412 x 915) sizes against the simulator. **Not yet tried on a real iPhone or Android phone.**
+
+### Served by the rover
+
+The page will also be served by the rover's ESP32 over the phone's hotspot (`http://rover.local/pitch.html`). So:
+
+- It is self-contained: `pitch.html`, `guidance.js` and `pitch-layout.js`, about 60 KB in all, no fonts or scripts from anywhere else, relative links only.
+- The WebSocket address is the page's own host plus `/rover`. The Menu has a box to type another one (saved on the phone).
+- It works on plain http. **Keeping the screen on:** the Wake Lock API needs https, so on `http://rover.local` the page falls back to a tiny muted video playing in a loop. That trick is untested on a real phone. If the screen still goes off, set the phone's Auto-Lock to Never.
+- Bluetooth is optional (Chrome on Android or a PC, over https or localhost only). iPhone Safari uses the WebSocket.
 
 ### Run a whole pitch with no browser
 
@@ -125,7 +155,7 @@ Without Auto you press the buttons yourself. With `--path walk` the walker waits
 .venv\Scripts\python -m pmsim mark
 ```
 
-Marks the whole pitch in `fixed`, `realistic` and `lose-fix` modes (about 5-10 s each, faster than real time) and prints a table of how far off each line the paint went. `--modes fixed,dropouts`, `--seed`, `--heading`, `--length`, `--width`, `--in-goal` and `--json results.json` are there too. It needs Node.js, because the guidance is the page's own JavaScript.
+Marks the whole pitch in `fixed`, `realistic` and `lose-fix` modes (about 10-20 s each, faster than real time) and prints a table. `--modes fixed,dropouts`, `--seed`, `--heading`, `--length`, `--width`, `--in-goal`, `--wheel-offset 0.3`, `--no-tip` and `--json results.json` are there too. It needs Node.js, because the guidance is the page's own JavaScript.
 
 How it fits together, ten times a simulated second:
 
@@ -137,12 +167,15 @@ The guidance gets the rover's real NMEA text, the same as the page. The walker s
 
 ### What the guidance does
 
-- **Setup.** Stand on peg A, press Record; stand on peg C, press Record. Each Record averages 2 s of RTK fixed positions and refuses if the rover is moving. The two pegs fix the origin and which way the pitch faces (rotation only, no stretching). If they are more than 5 cm further apart or closer than the width says, it warns. The setup is saved on the phone for next time.
+- **Setup.** Push the paint wheel onto peg A, stand still, press Record; the same on peg C. Each Record averages 2 s of RTK fixed positions and refuses if the rover is moving. The two pegs fix the origin and which way the pitch faces (rotation only, no stretching). If they are more than 5 cm further apart or closer than the width says, it warns. The setup is saved on the phone for next time.
 - **Position.** Latitude and longitude to metres with the WGS84 ellipsoid (the same maths as `pmsim/geo.py`), then rotated into pitch metres.
-- **Lines.** Go to a start point 1 m before the line, then: how far off the line, as "Steer left 4 cm" relative to the way you walk; how far along; paint on between `from` and `to`, and on and off at each dash, with a countdown ("Paint OFF in 2.7 m"). Paint goes off if you are more than 10 cm off the line.
-- **Pegs.** Distance and direction to the nearest peg still to go in ("1.2 m ahead, 30 cm left"), and "On the spot" within 2 cm.
-- **Only on an RTK fix.** Anything but GGA quality 4, or no GGA for 0.5 s, turns the screen grey and paint off.
-- **After a fix loss** mid-line, the person has walked on a bit with the paint off, so it says "Back up 82 cm to where the paint stopped" before painting again.
+- **Heading** comes from movement only: the RMC course above 0.3 m/s, or successive fixes 0.5 m apart. It holds the last heading when you stop. No phone compass, because the phone sits on a metal machine. On a line the map faces along the line.
+- **Wheel offset.** If the antenna is not over the paint wheel, set how far ahead the wheel is (metres along the way the machine goes, default 0). Everything (setup pegs, pegs, lines, the map) then uses the wheel. At setup it uses the way you pushed the machine onto the peg, so push it straight on and do the last few cm without turning it.
+- **Lines.** Go to a start point 1 m before the line, then the cue band counts down to each put-down and lift, with "NOW" about 0.4 s early to allow for reaction time. Paint stops if the wheel is more than 10 cm off the line.
+- **Lifting the front tips the machine back** 5-10 degrees, so the antenna moves back a few cm. The guidance ignores a step back of up to 15 cm, so the cue does not flicker back to PAINTING.
+- **Pegs.** Distance to the nearest peg still to go in, "PEG HERE" within 2 cm.
+- **Only on an RTK fix.** Anything but GGA quality 4, or no GGA for 0.5 s: `LIFT NOW` (red) if you were painting, else `WAIT FOR FIX` (grey).
+- **After a fix loss** mid-line, if any planned paint was passed while the fix was out (even just before a dash), it says `BACK UP 82 cm` to just before it. A line is never marked done with its end still unpainted.
 
 ### The simulated walker
 
@@ -150,50 +183,55 @@ The guidance gets the rover's real NMEA text, the same as the page. The walker s
 
 | Trait | Value |
 |---|---|
-| Reaction | acts on the screen as it was 0.4 s ago |
+| Reaction | acts on the screen as it was 0.4 s ago, give or take 0.08 s each time |
 | Speed | 1.4 m/s between jobs, 1.1 m/s painting, slower on short marks |
 | Wobble | a slowly wandering sideways drift (about 3 cm/s) |
-| Steering | does nothing while the screen says "On line" (2 cm), then drifts back gently |
-| Paint timing | reads the countdown and tries to press on time, with about 0.08 s error each press |
-| Fix lost | lets go of the trigger and stops, after its reaction time |
+| Steering | does nothing within 2 cm of the line, then drifts back gently |
+| Paint wheel | down when the cue band says PUT DOWN NOW or PAINTING, up otherwise; never flicks it faster than 0.3 s |
+| Lifting the front | tips the antenna back 0.4 m x sin(5-10 degrees), plus up to 2 cm sideways |
+| Last few cm onto a peg | nudges without turning the machine |
+| Fix lost | lifts the front and stops, after its reaction time |
 
 ### Results (seed 1, pitch facing 37 degrees)
 
-Error is how far the paint was from the line, sideways. Gaps are dash ends painted a little late or early (about 12 cm each). "Paint with no fix" is paint put down after the fix went, before the person reacted: the phone cannot stop the spray, only tell the person.
+Error is how far the paint was from the line, sideways. **Dash ends** is how far each painted end landed from its planned end, along the line. **Put down / lift bias**: + means late. "Paint with no fix" is paint put down after the fix went, before the person reacted: the phone cannot lift the wheel, only tell the person.
 
-| Mode | Max cm | Mean cm | Gaps (total cm) | Overspray cm | Missed dashes | Paint with no fix cm (longest) | Paint called with no fix | Pegs (worst cm) |
-|---|---|---|---|---|---|---|---|---|
-| fixed | 8.4 | 2.1 | 60 (735) | 228 | 0 of 64 | 0 (0) | 0 | 23 (4.7) |
-| realistic | 7.6 | 2.2 | 56 (760) | 236 | 0 of 64 | 44 (44) | 0 | 23 (4.7) |
-| lose-fix | 8.0 | 2.0 | 71 (889) | 176 | 0 of 64 | 1991 (44) | 0 | 23 (4.2) |
-| dropouts | 7.4 | 2.0 | 67 (1104) | 195 | 0 of 64 | 4796 (44) | 0 | 23 (4.6) |
+| Mode | Max cm | Mean cm | Dash ends max / mean cm | Put down / lift bias cm | Gaps (total cm) | Overspray cm | Missed dashes | Paint with no fix cm (longest) | Paint called with no fix | Pegs (worst cm) | Setup pegs off by cm |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| fixed | 8.4 | 2.1 | 36.6 / 10.9 | 14.4 / 0.3 | 71 (1088) | 252 | 0 of 64 | 0 (0) | 0 | 23 (3.6) | -0.7 |
+| realistic | 8.2 | 2.1 | 35.3 / 12.3 | 16 / 0.2 | 80 (1261) | 282 | 0 of 64 | 44 (44) | 0 | 23 (3.6) | -0.7 |
+| lose-fix | 8.8 | 2.1 | 39.4 / 12.8 | 16.5 / -2 | 76 (1370) | 228 | 0 of 64 | 1639 (44) | 0 | 23 (3.7) | -1.9 |
+| dropouts | 8.2 | 2.1 | 41.6 / 13.3 | 17.8 / -1.1 | 79 (1425) | 249 | 0 of 64 | 4257 (44) | 0 | 23 (3.7) | -0.5 |
+| fixed, wheel 0.3 m ahead | 8.1 | 2.1 | 37.2 / 11.9 | 14.9 / 0.9 | 74 (1169) | 316 | 0 of 64 | 0 (0) | 0 | 23 (3.0) | -0.6 |
+| realistic, wheel 0.3 m ahead | 8.4 | 2.1 | 40.5 / 13.3 | 17.9 / -1.7 | 80 (1416) | 225 | 0 of 64 | 44 (44) | 0 | 23 (3.0) | -0.6 |
 
 What it shows:
 
-- The screen never called for paint without an RTK fix, in any mode.
-- Losing the fix costs at most a reaction time of paint (44 cm here), and "Back up" stops it leaving gaps.
+- The screen never called for paint, or the wheel down, without an RTK fix, in any mode.
+- Losing the fix costs at most a reaction time of paint (44 cm here), and BACK UP stops it leaving gaps.
 - The sideways error is mostly the person's wobble, not the maths.
-- Pegs far from the setup line are a few cm out (worst 4.7 cm at the far end). A 1 cm error on a setup peg over a 70 m baseline turns the pitch by about 0.01 degrees, which is about 2-3 cm 110 m away. Setup pegs further apart (say A and the far corner D), or a longer average when recording, would shrink this. Worth checking with real hardware.
-- With a hand trigger, dash ends land about 10 cm early or late. A beep on the countdown, or an automatic valve, would help.
+- Dash ends land about 11-13 cm from plan on average. **Put-downs land about 15 cm late; lifts are on time.** The cue's 0.4 s lead suits lifting but not putting down in this model. Worth timing with Ian on the real machine before changing it (`CUE_LEAD_S` in `guidance.js`).
+- A wheel 0.3 m ahead of the antenna makes no real difference, as long as the setup pegs use the wheel.
+- Pegs far from the setup line are a few cm out. A 1 cm error on a setup peg over a 70 m baseline turns the pitch by about 0.01 degrees, which is about 2-3 cm 110 m away. Setup pegs further apart (say A and the far corner D) would shrink this.
 
 ### Ian's app
 
-The steps in `web/pitch-layout.js` have the same shape as the steps in Ian's app ([Gogzee/pitch-marker](https://github.com/Gogzee/pitch-marker), `index.html`): `kind`, `title`, `text`, `pts` for pegs, `from` / `to` for lines, `dashes` (x across the pitch, or y with `along: true`). The pitch sizes and dash positions match his, so a line here lands where his diagram draws it. **His repo has no licence, so no code was copied from it**; the layout is written fresh. Only rugby union is here. His `path` and `box` steps (arcs and boxes, for other sports) are not done yet.
+The steps in `web/pitch-layout.js` have the same shape as the steps in Ian's app ([Gogzee/pitch-marker](https://github.com/Gogzee/pitch-marker), `index.html`): `kind`, `title`, `text`, `pts` for pegs, `from` / `to` for lines, `dashes` (x across the pitch, or y with `along: true`). The pitch sizes and dash positions match his, so a line here lands where his diagram draws it. **His repo has no licence, so no code was copied from it**; the layout and the page are written fresh. Only rugby union is here. His `path` and `box` steps (arcs and boxes, for other sports) are not done yet.
 
-To move into his app, `web/guidance.js` would go in as it is: `new PitchGuidance.Session({steps, setup})`, `feed(text)` with each Bluetooth notification, and `screen()` to draw. `web/pitch.html` shows the wiring.
+To move into his app, `web/guidance.js` would go in as it is: `new PitchGuidance.Session({steps, setup, auto, wheelOffset})`, `feed(text)` with each notification, and `screen()` to draw (`screen().cue` is the cue band). `web/pitch.html` shows the wiring.
 
 ### Simulator only
 
-With `--path walk` the WebSocket carries two extra things, never on Bluetooth and not in the protocol: the page sends its screen as a JSON text frame (`{"screen": {...}}`), and the walker sends button presses back (`{"walker": "record"}`). The real rover never sees them.
+With `--path walk` the WebSocket carries two extra things, never on Bluetooth and not in the protocol: the page sends its screen as a JSON text frame (`{"screen": {...}}`), and the walker sends button presses back (`{"walker": "next", "step": 9}`). The page only sends them when the simulator box in the Menu is ticked (it is ticked by itself only on localhost), so the real rover never sees them.
 
 ### Tests for this part
 
-`tests/js/guidance.test.js` (run by pytest with Node, or `node --test tests/js/guidance.test.js`) covers the layout, the two-peg frame at several headings, the width warning, left and right both ways along a line, dashes both ways, paint only on a fresh RTK fix, Back up, and auto marking pegs. `tests/test_guidance_js.py` checks the page's maths against the rover's. `tests/test_markrun.py` marks the whole pitch in fixed, lose-fix and realistic modes and fails if paint is ever called without a fix, a dash is missed, or the error grows (flipping the left and right sign makes it fail at once). `tests/test_scoring_walker.py` checks the scoring and the walker on their own.
+`tests/js/guidance.test.js` (run by pytest with Node, or `node --test tests/js/guidance.test.js`) covers the layout, the two-peg frame at several headings, the width warning, left and right, dashes both ways, the cue wording, tipping without flicker, paint only on a fresh RTK fix, BACK UP (including the two cases Codex found), heading from movement, the wheel offset, and auto marking pegs. `tests/test_guidance_js.py` checks the page's maths against the rover's. `tests/test_markrun.py` marks the whole pitch in fixed, lose-fix, realistic and wheel-offset runs and fails if paint is ever called without a fix, a dash is missed, the error grows or the dash ends drift (flipping the left and right sign makes it fail at once). `tests/test_scoring_walker.py` checks the scoring and the walker on their own.
 
 | Path | What |
 |------|------|
 | `web/pitch.html` | the pitch marking page |
-| `web/guidance.js` | guidance logic: NMEA, two-peg setup, line and peg guidance, the job session |
+| `web/guidance.js` | guidance logic: NMEA, two-peg setup, heading, cues, line and peg guidance, the job session |
 | `web/pitch-layout.js` | rugby union job steps, in Ian's step shape |
 | `headless/guide-stdio.js` | runs `guidance.js` in Node for the headless run |
 | `pmsim/walker.py` | the simulated person |
