@@ -28,7 +28,7 @@ if (-not (Test-Path $py)) { python -m venv (Join-Path $sim ".venv") }
 $all = @{
   A = @("--name", "A: RTK2go Dclt, two-peg setup", "--caster", "rtk2go", "--mount", "Dclt", "--setup", "pegs")
   B = @("--name", "B: fake caster, placed on map grid", "--caster", "fake", "--setup", "place")
-  C = @("--name", "C: fake caster, five faults", "--caster", "fake", "--setup", "pegs", "--faults", "all")
+  C = @("--name", "C: fake caster, six faults", "--caster", "fake", "--setup", "pegs", "--faults", "all")
 }
 $procs = @()
 foreach ($r in $Runs.Split(",")) {

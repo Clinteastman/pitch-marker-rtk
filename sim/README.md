@@ -11,8 +11,7 @@ What is here:
 - **Corrections check** (`python -m pmsim ntrip`). Connects to a real RTK2go mountpoint and reports which RTCM messages arrive and how often.
 - **Browser check** (`web/browser-check.html`). Shows whether a web page can reach the caster. Short answer: no. See [architecture.md](../docs/architecture.md).
 - **Fake receiver and fake caster** (`python -m pmsim receiver`, `python -m pmsim caster`). A fake LG290P on a TCP port and a fake NTRIP caster (v1 and v2), for testing the rover firmware on a PC. See [firmware/README.md](../firmware/README.md).
-- **Dress rehearsal** (`python -m pmsim rehearse`, or `.
-ehearse.ps1`). Every real software part chained together: the fake LG290P carried by the simulated walker, the firmware core built for the PC with its own NTRIP client, and the pitch page in a real phone-sized Chrome, marking a whole pitch with faults set off mid-line. See [docs/dress-rehearsal.md](../docs/dress-rehearsal.md).
+- **Dress rehearsal** (`python -m pmsim rehearse`, or `.\rehearse.ps1`). Every real software part chained together: the fake LG290P carried by the simulated walker, the firmware core built for the PC with its own NTRIP client, and the pitch page in a real phone-sized Chrome, marking a whole pitch with faults set off mid-line. See [docs/dress-rehearsal.md](../docs/dress-rehearsal.md).
 
 ## Set up (Windows, once)
 
