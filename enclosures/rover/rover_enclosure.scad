@@ -39,7 +39,8 @@ pcb_standoff = 4;          // board standoff height above the floor
 
 /* [Antenna: MEASURE] */
 antenna_dia    = 62;       // base diameter of the antenna puck. MEASURE
-antenna_seat_h = 1.5;      // depth of the locating recess
+guide_w        = 1;        // antenna outline groove on the lid top: narrow,
+guide_d        = 0.6;      // so it prints face down without a wide bridge
 sma_hole_d     = 6.6;      // SMA bulkhead (1/4"-36 thread)
 
 /* [Box] */
@@ -107,7 +108,7 @@ port_z = floor_z + pcb_standoff + 1.6 + charger_port_z;
 switch_y = charger_at[1] + charger[1] + gap + switch_nut / 2;
 switch_z = floor_z + inner_h / 2;
 
-// SMA bulkhead: halfway between the antenna recess and the corner screw
+// SMA bulkhead: halfway between the antenna outline and the corner screw
 // at (outer_x, 0), over the far end of the GNSS board
 ant_c   = [outer_x / 2, outer_y / 2];
 corner_screw = [outer_x - boss_inset, boss_inset];
@@ -237,9 +238,14 @@ module lid() {
                         inset_box(wall + 0.3 + lip_t, lip_h + 3 * eps);
                 }
         }
-        // antenna locating recess (keeps the top flat for printing)
-        translate([ant_c[0], ant_c[1], lid_t - antenna_seat_h])
-            cylinder(d = antenna_dia + 0.6, h = antenna_seat_h + eps);
+        // antenna outline: a shallow narrow groove, so the top stays flat on
+        // the print bed (a full-width recess would need a 62 mm bridge)
+        translate([ant_c[0], ant_c[1], lid_t - guide_d])
+            difference() {
+                cylinder(d = antenna_dia + 0.6 + 2 * guide_w, h = guide_d + eps);
+                translate([0, 0, -eps])
+                    cylinder(d = antenna_dia + 0.6, h = guide_d + 3 * eps);
+            }
         // SMA bulkhead hole
         translate([sma_at[0], sma_at[1], -lip_h - eps])
             cylinder(d = sma_hole_d, h = lid_t + lip_h + 2 * eps);
@@ -291,7 +297,7 @@ module ghosts() {
         cube(battery);
     color("gray") translate([wall, switch_y, switch_z])
         rotate([0, 90, 0]) cylinder(d = switch_nut, h = 18);
-    color("white", 0.9) translate([ant_c[0], ant_c[1], body_h + lid_t - antenna_seat_h])
+    color("white", 0.9) translate([ant_c[0], ant_c[1], body_h + lid_t])
         cylinder(d = antenna_dia, h = 18);
     color("gold") translate([sma_at[0], sma_at[1], body_h - 8])
         cylinder(d = 8, h = 8 + lid_t + 4);

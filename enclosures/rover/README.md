@@ -16,7 +16,7 @@ A splash-proof, battery-powered box for the line marker. It holds the GNSS recei
   - waterproof push switch for on / off
   - antenna connects through an SMA bulkhead, so there is no open cable hole
 - **Battery powered:** one 18650 cell. The receiver and ESP32 together draw roughly 1 W, so a 3000 mAh cell should run about 10 hours (estimate, to be measured). Charge with any USB-C phone charger.
-- **Antenna on top, centred.** A shallow recess locates the antenna. Mount the box so the antenna sits directly above the paint nozzle.
+- **Antenna on top, centred.** A shallow groove on the lid marks where it goes; stick it down with an outdoor double-sided pad (such as 3M VHB). The top is flat so the lid prints face down without supports. Mount the box so the antenna sits directly above the paint nozzle.
 - **Fits any line marker.** Two hose clip (jubilee clip) channels run through the base, and a V-groove underneath centres it on a round tube (about 20 to 50 mm).
 - Size: about 116 x 108 x 44 mm, plus the antenna.
 
@@ -58,6 +58,7 @@ openscad -D 'part="port_plug"' -o rover_port_plug.stl rover_enclosure.scad
 - 4x M3 x 10 mm screws and 4x M3 bonded sealing washers
 - M2.5 self-tapping screws for the board standoffs
 - 2x hose clips sized for the line marker tube
+- 1x outdoor double-sided pad (such as 3M VHB) for the antenna
 - Optional: a small silica gel sachet inside to soak up condensation
 
 ## To measure before printing
@@ -74,4 +75,4 @@ openscad -D 'part="port_plug"' -o rover_port_plug.stl rover_enclosure.scad
 - Board mounting holes are guessed at 3.5 mm in from each corner.
 - No phone holder yet (separate part).
 - No breather vent. If condensation turns out to be a problem, add a small vent plug.
-- Patch antennas work better with a metal ground plate underneath. If the antenna used needs one, the lid recess can be enlarged to take a thin steel or aluminium disc.
+- Patch antennas work better with a metal ground plate underneath. If the antenna used needs one, stick a thin steel or aluminium disc inside the groove and the antenna on top of it.
