@@ -181,6 +181,16 @@ TEST(settings_hotspot_change_clears_password) {
   feedText(ok, "ssid=NewPhone\npass=" + kWifiPass + "\nuser=" + kEmail + "\napply\n", 20);
   CHECK_STR(ok.saved().wifiPass, kWifiPass);
   CHECK_STR(ok.saved().user, kEmail);
+  // Same name, new (or no) password: could be a copy of the hotspot, so the
+  // caster login goes too.
+  SettingsEditor same(saved);
+  feedText(same, "pass=\napply\n", 20);
+  CHECK(same.saved().user.empty());
+  CHECK_STR(same.saved().casterPass, "none");
+  CHECK(mentions(same.takeReplies(), "note user cleared: the hotspot changed"));
+  SettingsEditor sameOk(saved);
+  feedText(sameOk, "pass=another-pass-99\nuser=" + kEmail + "\napply\n", 20);
+  CHECK_STR(sameOk.saved().user, kEmail);
   // The guard only looks at changes made since the last apply.
   SettingsEditor two(saved);
   feedText(two, "pass=" + kWifiPass + "\napply\nssid=Other\napply\n", 20);

@@ -531,6 +531,28 @@ TEST(web_server_redirects_unknown_pages_while_setting_up) {
   srv.stop();
 }
 
+TEST(web_server_drops_a_client_that_pings_but_never_reads) {
+  CHECK(net::startup());
+  WebServer srv(WebServer::Hooks{});
+  CHECK(srv.begin(0));
+  net::Sock c = net::connectLocal(srv.port());
+  sendStr(c, "GET /rover HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: a\r\n\r\n");
+  std::string got;
+  pump(srv, c, got, [&] { return srv.roverClients() == 1; });
+  std::string ping = clientFrame(WsOp::Ping, std::string(125, 'p'));
+  std::string burst;
+  for (int i = 0; i < 40; i++) burst += ping;
+  uint32_t start = nowMs();
+  while (srv.droppedSlowClients() == 0 && nowMs() - start < 5000) {
+    net::sendSome(c, reinterpret_cast<const uint8_t*>(burst.data()), burst.size());
+    srv.loop(nowMs());
+  }
+  CHECK_EQ(srv.droppedSlowClients(), uint32_t(1));
+  CHECK_EQ(srv.roverClients(), size_t(0));
+  net::closeSock(c);
+  srv.stop();
+}
+
 TEST(web_server_drops_a_client_that_never_reads) {
   CHECK(net::startup());
   WebServer srv(WebServer::Hooks{});

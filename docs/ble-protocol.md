@@ -19,7 +19,7 @@ The firmware that follows this is in [`firmware/`](../firmware/).
 
 - Device name: `PitchRTK-` plus 4 hex digits from the chip's MAC, for example `PitchRTK-3F9A`. The simulator uses `PitchRTK-SIM`.
 - Advertise the service UUID below, so the app can filter on it in `navigator.bluetooth.requestDevice({filters: [{services: [SERVICE]}]})`.
-- No pairing or bonding. Anyone in range can connect. The rover does store the hotspot password and the caster login (see Settings), but it never sends them back out. A stranger in Bluetooth range could overwrite the settings, but could not get the login out: pointing the rover at a different caster or a different hotspot clears the saved user and caster password unless they are sent again in the same change. So the rover never sends the saved email to someone else's caster, or across someone else's network (NTRIP sends the login in plain text). That is a nuisance, not a leak, and fine for a line marker.
+- No pairing or bonding. Anyone in range can connect. The rover does store the hotspot password and the caster login (see Settings), but it never sends them back out. A stranger in Bluetooth range could overwrite the settings, but could not get the login out: pointing the rover at a different caster or a different hotspot (a new name, or a new password for the same name) clears the saved user and caster password unless they are sent again in the same change. So the rover never sends the saved email to someone else's caster, or across someone else's network (NTRIP sends the login in plain text). That is a nuisance, not a leak, and fine for a line marker.
 - One phone at a time.
 
 ## Service and characteristics

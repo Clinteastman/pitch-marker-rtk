@@ -50,8 +50,8 @@ struct SecretsGiven {
 // place: if the caster host changes, the saved user and caster password are
 // cleared unless they were given again in the same change; if the hotspot name
 // changes, the saved hotspot password and the caster login are cleared the
-// same way (the login travels in plain text, so a stranger's hotspot would see
-// it). Otherwise a stranger could point the rover at their own server or
+// same way, and a new hotspot password alone also clears the caster login (the
+// login travels in plain text, so a stranger's hotspot would see it). Otherwise a stranger could point the rover at their own server or
 // network and collect the login.
 // Changes `after` and returns notes for the phone (no values).
 std::vector<std::string> guardSecrets(const Settings& before, Settings& after, const SecretsGiven& given);

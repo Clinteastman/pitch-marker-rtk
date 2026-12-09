@@ -60,7 +60,7 @@ The setup page is also at `/setup` on the hotspot, for changes later. Bluetooth 
 How the form behaves:
 
 - Password and user boxes are always empty. Leave one empty to keep what is saved. Tick "Hotspot has no password" for an open hotspot.
-- Changing the caster clears the saved user and caster password, unless you type them again in the same save. Changing the hotspot name clears those and the hotspot password the same way. So nobody can point the rover at their own caster, or at their own hotspot (NTRIP sends the login in plain text), and collect the saved email address.
+- Changing the caster clears the saved user and caster password, unless you type them again in the same save. Changing the hotspot name clears those and the hotspot password the same way, and a new hotspot password alone also clears the caster login (someone else's hotspot could copy the name). So nobody can point the rover at their own caster, or at their own hotspot (NTRIP sends the login in plain text), and collect the saved email address.
 - Every value gets the same checks as a Bluetooth write. If any value is wrong, nothing is saved, and the message names the box but never repeats what was typed.
 
 ## Known limits

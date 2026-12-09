@@ -108,10 +108,11 @@ std::string describeSettings(const Settings& s) {
 std::vector<std::string> guardSecrets(const Settings& before, Settings& after, const SecretsGiven& given) {
   std::vector<std::string> notes;
   // The caster login goes out in plain text (NTRIP over TCP), so whoever runs
-  // the network sees it too: a new hotspot is as much a new destination as a
-  // new caster.
+  // the network sees it too: a new hotspot, or a new password for the same
+  // name (someone else's hotspot can copy a name), is as much a new
+  // destination as a new caster.
   bool hostChanged = after.host != before.host;
-  if (hostChanged || after.ssid != before.ssid) {
+  if (hostChanged || after.ssid != before.ssid || after.wifiPass != before.wifiPass) {
     std::string why = hostChanged ? "the caster changed" : "the hotspot changed";
     if (!given.user && !after.user.empty()) {
       after.user.clear();

@@ -214,6 +214,15 @@ void WebServer::handleWs(Client& c, uint32_t now) {
         }
         break;
       case WsOp::Ping:
+        if (c.out.size() + m.data.size() + 2 > kMaxQueued) {
+          // Pinging but not reading what we send: same as a slow client.
+          droppedSlow_++;
+          log("web: dropping a /rover client that does not read");
+          c.out.clear();
+          closeSoon(c);
+          c.closeAt = now_;
+          return;
+        }
         c.out += wsFrame(WsOp::Pong, m.data);
         break;
       case WsOp::Close:
