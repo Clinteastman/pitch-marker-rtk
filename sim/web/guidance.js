@@ -305,21 +305,43 @@
     usePlacement(pl) { this.recorded = []; this.frame = placeFrame(pl); }
     placement() { return this.frame ? placementOf(this.frame) : null; }
 
-    /* the planned peg nearest the wheel now, and how far off it is: to check a placed pitch on the ground */
-    nearestPoint(now) {
-      const p = this.position(now);
-      return p ? nearestPeg(this.steps, this.setup, p) : null;
+    /* the wheel in pitch metres of any frame, say a placement still being edited. The direction comes
+       from the true course (not this.heading, which is in the current frame), turned into that frame.
+       With a wheel offset and no known direction yet it refuses rather than guess. */
+    wheelIn(frame, now) {
+      if (!this.fixed(now)) return {msg: "Wait for RTK fix"};
+      const a = frame.toPitch(this.reader.pos);
+      if (!this.wheelOffset) return {p: a};
+      if (this.course == null) return {msg: "Push the machine a step onto the peg, so it knows which way the wheel is"};
+      return {p: this.wheel(a, frame.bearing(this.course))};
     }
-    /* move the pitch so that nearest peg is exactly where the wheel is (keeps the heading) */
-    snapToNearest(now) {
-      const n = this.nearestPoint(now);
-      if (!n) return {ok: false, msg: "Wait for RTK fix"};
+    /* the planned peg nearest the wheel, for placement pl: how far off a placed pitch is on the ground */
+    checkPlacement(pl, now) {
+      const w = this.wheelIn(placeFrame(pl), now);
+      return w.p ? {ok: true, nearest: nearestPeg(this.steps, this.setup, w.p)} : {ok: false, msg: w.msg};
+    }
+    /* placement pl moved so its nearest planned peg is exactly where the wheel is (keeps the angle) */
+    snapPlacement(pl, now) {
+      const c = this.checkPlacement(pl, now);
+      if (!c.ok) return c;
+      const n = c.nearest;
       if (n.dist > 10) return {ok: false, msg: "No planned peg within 10 m"};
-      this.usePlacement(movePlacement(this.placement(), n.dx, n.dy));
-      return {ok: true, msg: "Moved the pitch " + metres(n.dist) + " so " + n.name + " is here", moved: n.dist};
+      return {ok: true, placement: movePlacement(pl, n.dx, n.dy), moved: n.dist, name: n.name,
+              msg: "Moved the pitch " + metres(n.dist) + ": " + (n.name ? "peg " + n.name : "that peg") + " is where you stand"};
+    }
+    nearestPoint(now) {
+      if (!this.frame) return null;
+      const c = this.checkPlacement(this.placement(), now);
+      return c.ok ? c.nearest : null;
+    }
+    snapToNearest(now) {
+      if (!this.frame) return {ok: false, msg: "Set the pitch up first"};
+      const r = this.snapPlacement(this.placement(), now);
+      if (r.ok) this.usePlacement(r.placement);
+      return r;
     }
 
-    enterStep() { this.liftNeeded = false; this.phase = "approach"; this.painting = false; this.paintAlong = null; this.resumeAt = null; this.peak = null; }
+    enterStep() { this.liftNeeded = false; this.wheelAsked = false; this.phase = "approach"; this.painting = false; this.paintAlong = null; this.resumeAt = null; this.peak = null; }
     next() { if (this.index < this.steps.length - 1) { this.index++; this.enterStep(); } }
     prev() { if (this.index > 0) { this.index--; this.enterStep(); } }
 
@@ -421,12 +443,15 @@
         const wasPainting = this.painting;
         if (this.phase === "mark" && this.resumeAt == null && this.peak != null) this.resumeAt = wasPainting ? this.paintAlong : this.peak;
         this.painting = false;
-        // keep saying LIFT NOW for the whole outage if the wheel was down when it started
-        if (wasPainting) this.liftNeeded = true;
+        // keep saying LIFT NOW for the whole outage if the wheel was down, or had just been asked to go
+        // down (PUT DOWN NOW shows a little before the paint starts), when it started
+        if (wasPainting || this.wheelAsked) this.liftNeeded = true;
+        this.wheelAsked = false;
         const cue = this.liftNeeded ? {state: "no-fix", text: "LIFT NOW", sub: "no RTK fix"} : {state: "no-fix", text: "WAIT FOR FIX", sub: "front up"};
         return Object.assign(info, {phase: this.phase, paint: false, cue, say: "Wait for RTK fix"});
       }
       this.liftNeeded = false;
+      this.wheelAsked = false;
       let l = guideLine(g, p, bearing);
       if (this.resumeAt != null) {
         if (this.phase === "mark") {
@@ -472,6 +497,7 @@
       const paint = l.inside && l.near;
       const cue = wheelCue(l, this.reader.speed);
       this.painting = paint;
+      this.wheelAsked = WHEEL_DOWN.includes(cue.state);   // the wheel may be on the grass, painting or not
       if (paint) { this.paintAlong = l.along; this.trail.push([p[0], p[1], this.index]); }
       if (this.trail.length > 20000) this.trail.splice(0, 5000);
       let say = !l.near ? "Too far off: " + (l.off > 0 ? "go left " : "go right ") + cm(l.off)

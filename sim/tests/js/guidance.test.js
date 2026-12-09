@@ -435,3 +435,47 @@ test("place: guidance runs from a placed pitch, saves, and snaps to a corner you
   s.feed(gga(at(20, 30, 0), 4), t);
   assert.match(s.snapToNearest(t).msg, /No planned peg within 10 m/);
 });
+
+test("fix lost just after PUT DOWN NOW, before the paint starts: LIFT NOW, not WAIT (Codex P2)", () => {
+  const {s, t} = onLine("Near 5 m line");
+  const w = walker5(s, t);
+  for (let x = -1.2; x < -0.95; x += 0.1) w(x);
+  for (let x = 1.0; x < 2.15; x += 0.1) w(x);
+  const asked = w(2.2);
+  assert.equal(asked.cue.state, "down-now");             // wheel asked down, paint not due till 2.5 m
+  assert.equal(asked.paint, false);
+  for (let i = 0; i < 4; i++) assert.equal(w(2.3, 0).cue.text, "LIFT NOW");   // the whole outage
+  // fix lost while only PUT DOWN in 1.5 m was showing: the wheel is up, so WAIT is right
+  const b = onLine("Near 5 m line"), wb = walker5(b.s, b.t);
+  for (let x = -1.2; x < -0.95; x += 0.1) wb(x);
+  assert.equal(wb(1.0).cue.state, "down-soon");
+  assert.equal(wb(1.1, 0).cue.text, "WAIT FOR FIX");
+});
+
+test("placement check with a wheel offset uses the true course, in the pitch being placed (Codex P2)", () => {
+  // the real pitch faces 90 (up the pitch is east); the phone's current setup thinks 0
+  const truth = {origin: {lat: O.lat, lon: O.lon, alt: 50}, heading: 90};
+  const s = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), wheelOffset: 0.3});
+  s.usePlacement({origin: truth.origin, heading: 0});
+  // the candidate on the map is turned right but 1 m and 0.5 m out
+  const cand = G.movePlacement(truth, 1.0, 0.5);
+  // with no direction yet, an offset cannot be placed: refuse, do not ignore it
+  let t = 0;
+  for (let i = 0; i < 5; i++) { s.feed(gga(at(0.3, 0, 90), 4), t); t += 100; }
+  assert.match(s.snapPlacement(cand, t - 100).msg, /which way the wheel is/);
+  // push the machine along the pitch x axis (south here) onto real peg A: antenna ends 0.3 m short
+  const r = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), wheelOffset: 0.3});
+  r.usePlacement({origin: truth.origin, heading: 0});
+  t = 0;
+  for (let d = 2; d > 0; d -= 0.1) { r.feed(gga(at(-0.3 - d, 0, 90), 4), t); r.screen(t); t += 100; }
+  for (let i = 0; i < 5; i++) { r.feed(gga(at(-0.3, 0, 90), 4), t); r.screen(t); t += 100; }
+  const c = r.checkPlacement(cand, t - 100);
+  assert.ok(c.ok, c.msg);
+  assert.equal(c.nearest.name, "A");
+  assert.ok(Math.abs(c.nearest.dist - Math.hypot(1.0, 0.5)) < 0.005, c.nearest.dist);
+  const snapped = r.snapPlacement(cand, t - 100);
+  assert.ok(snapped.ok, snapped.msg);
+  const f = G.placeFrame(snapped.placement);
+  assert.ok(near(f.toPitch(at(0, 0, 90)), [0, 0], 0.003), JSON.stringify(f.toPitch(at(0, 0, 90))));
+  assert.ok(near(f.toPitch(at(70, 100, 90)), [70, 100], 0.005));
+});

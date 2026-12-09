@@ -509,18 +509,12 @@ const nudge = (dx, dy) => { if (P.pl) { P.pl = G.movePlacement(P.pl, dx * P.step
 $("nU").onclick = () => nudge(0, 1); $("nD").onclick = () => nudge(0, -1);
 $("nL").onclick = () => nudge(-1, 0); $("nR").onclick = () => nudge(1, 0);
 /* the check: stand the wheel on a real corner (an old peg, say) and move the pitch so that corner is here */
-function check() {
-  const p = livePos();
-  if (!P.pl || !p || p.q !== G.RTK_FIXED) return null;
-  const f = G.placeFrame(P.pl), w = session.wheel(f.toPitch(p), session.heading);
-  return G.nearestPeg(session.steps, session.setup, w);
-}
+function check() { return P.pl ? session.checkPlacement(P.pl, now()) : null; }   // the maths is in guidance.js
 $("btSnap").onclick = () => {
-  const n = check();
-  if (!n) return note("Needs an RTK fix and a pitch on the map.");
-  if (n.dist > 10) return note("No planned peg within 10 m of you.");
-  P.pl = G.movePlacement(P.pl, n.dx, n.dy);
-  note("Moved the pitch " + (n.dist < 1 ? Math.round(n.dist * 100) + " cm" : n.dist.toFixed(2) + " m") + ": " + (n.name ? "peg " + n.name : "that peg") + " is where you stand.");
+  if (!P.pl) return note("Put a pitch on the map first.");
+  const r = session.snapPlacement(P.pl, now());
+  if (r.ok) P.pl = r.placement;
+  note(r.msg + ".");
   placeDraw();
 };
 
@@ -611,10 +605,10 @@ function placePaint() {
   }
   const me = livePos();
   if (me) { const q = toScreen(me); c.beginPath(); c.arc(q[0], q[1], 8, 0, 7); c.fillStyle = me.q === G.RTK_FIXED ? "#29b6f6" : "#ffb300"; c.fill(); c.lineWidth = 3; c.strokeStyle = "#000"; c.stroke(); }
-  const n = check();
+  const chk = check(), n = chk && chk.ok ? chk.nearest : null;
   $("placeInfo").textContent = !P.pl ? "No position yet: connect the rover first" :
     "Facing " + P.pl.heading.toFixed(1) + "\u00b0 \u00b7 nudge " + (P.step < 1 ? P.step * 100 + " cm" : "1 m") +
-    (n ? " \u00b7 " + (n.name ? "peg " + n.name : "nearest peg") + " " + (n.dist < 1 ? Math.round(n.dist * 100) + " cm" : n.dist.toFixed(1) + " m") + " from you" : "");
+    (n ? " \u00b7 " + (n.name ? "peg " + n.name : "nearest peg") + " " + (n.dist < 1 ? Math.round(n.dist * 100) + " cm" : n.dist.toFixed(1) + " m") + " from you" : chk && chk.msg !== "Wait for RTK fix" ? " · " + chk.msg : "");
   $("nStep").textContent = P.step < 1 ? P.step * 100 + " cm" : "1 m";
   $("btPlaceOk").disabled = !P.pl;
 }
