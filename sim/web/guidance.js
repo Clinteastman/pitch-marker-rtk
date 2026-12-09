@@ -59,6 +59,40 @@
   }
 
   /* ---- NMEA: join chunks, split on new lines, check checksums ---- */
+  /* the antenna-to-wheel offset (fwd ahead, right to the right, metres) as east/north metres
+     when the machine faces h (degrees, in whatever frame the answer is wanted) */
+  function offsetVector(fwd, right, h) {
+    const s = Math.sin(h * D2R), c = Math.cos(h * D2R);
+    return [fwd * s + right * c, fwd * c - right * s];
+  }
+
+  /* The offset from two records of the antenna with the wheel on one peg, facing two ways:
+     a1 + R(h1) o = a2 + R(h2) o, solved for o = (fwd, right). With the machine turned right round
+     this is the same as "the wheel is half way between the two antenna positions"; solving it
+     exactly also copes with a turn that is not quite 180 degrees. Records: {lat, lon, alt, course}. */
+  function solveOffset(r1, r2) {
+    const d = toLocal(r1, r2);   // a2 - a1, east/north metres
+    const a = Math.sin(r1.course * D2R) - Math.sin(r2.course * D2R), b = Math.cos(r1.course * D2R) - Math.cos(r2.course * D2R);
+    let turn = Math.abs(((r2.course - r1.course) % 360 + 540) % 360 - 180);   // 0..180
+    const res = {turn: Math.round(turn * 10) / 10, problems: []};
+    const k = a * a + b * b;
+    if (turn < 30 || k < 1e-6) {
+      res.problems.push("The machine was not turned round: only " + Math.round(turn) + " degrees between the two records");
+      res.good = false;
+      return res;
+    }
+    // (R1 - R2) o = d, with R(h) = [[sin h, cos h], [cos h, -sin h]], so R1 - R2 = [[a, b], [b, -a]]
+    // and (R1 - R2)^-1 = [[a, b], [b, -a]] / (a^2 + b^2)
+    res.fwd = (a * d[0] + b * d[1]) / k;
+    res.right = (b * d[0] - a * d[1]) / k;
+    res.apart = Math.hypot(d[0], d[1]);
+    res.spread = Math.max(r1.spread || 0, r2.spread || 0);
+    if (turn < 150) res.problems.push("Turn it further round: the two records are " + Math.round(turn) + " degrees apart, aim for about 180");
+    if (Math.hypot(res.fwd, res.right) > 1.5) res.problems.push("Over 1.5 m: check the wheel was on the same peg both times");
+    res.good = res.problems.length === 0;
+    return res;
+  }
+
   function checksumOk(line) {
     const star = line.lastIndexOf("*");
     if (line[0] !== "$" || star < 0) return false;
@@ -229,6 +263,8 @@
       this.setup = opts.setup;                 // [{name, pt}, {name, pt}]
       this.auto = !!opts.auto;                 // hands-free: mark pegs and move on to the next line by itself
       this.wheelOffset = opts.wheelOffset || 0;   // paint wheel this far ahead of the antenna, metres
+      this.wheelSide = opts.wheelSide || 0;       // and this far to its right, metres
+      this.cal = [];                           // calibrating the offset on a peg: the records so far
       this.heading = null;                     // last known direction of travel, pitch degrees, held when stopped
       this.anchor = null;                      // for heading from successive fixes when there is no RMC course
       this.reader = new NmeaReader();
@@ -280,10 +316,10 @@
       const spread = Math.max(...r.map(p => { const l = toLocal(mean, p); return Math.hypot(l[0], l[1]); }));
       if (spread > RECORD_SPREAD) return {ok: false, msg: "Hold still on the peg"};
       // the wheel is on the peg, not the antenna: move along the way the machine was pushed onto it
-      if (this.wheelOffset) {
+      if (this.hasOffset()) {
         if (this.course == null) return {ok: false, msg: "Push the wheel onto the peg, then Record"};
-        const c = this.course * D2R;
-        Object.assign(mean, offsetLL(mean, this.wheelOffset * Math.sin(c), this.wheelOffset * Math.cos(c)));
+        const d = offsetVector(this.wheelOffset, this.wheelSide, this.course);
+        Object.assign(mean, offsetLL(mean, d[0], d[1]));
       }
       this.recorded.push(mean);
       if (this.recorded.length === 2) {
@@ -387,11 +423,32 @@
        is made: with an offset set and no direction known yet (a saved setup or placement loaded with
        the machine standing still) there is no wheel position, rather than the antenna's. */
     wheel(a, h) {
-      if (!a || !this.wheelOffset) return a;
+      if (!a || !this.hasOffset()) return a;
       if (h == null) return null;
-      return [a[0] + this.wheelOffset * Math.sin(h * D2R), a[1] + this.wheelOffset * Math.cos(h * D2R)];
+      const d = offsetVector(this.wheelOffset, this.wheelSide, h);
+      return [a[0] + d[0], a[1] + d[1]];
     }
-    needsDirection(now) { return !!(this.frame && this.wheelOffset && this.heading == null && this.fixed(now)); }
+    hasOffset() { return !!(this.wheelOffset || this.wheelSide); }
+    needsDirection(now) { return !!(this.frame && this.hasOffset() && this.heading == null && this.fixed(now)); }
+
+    /* Calibrate the offset on a peg: wheel on the peg, walked straight on, Record 1; turn the machine
+       right round (walk off, loop back, come on the other way), wheel on the same peg, Record 2.
+       Each record is a few seconds of fixes averaged, with the direction the machine came on. */
+    calReset() { this.cal = []; }
+    calRecord(now) {
+      if (this.cal.length >= 2) this.cal = [];
+      if (!this.fixed(now)) return {ok: false, msg: "Wait for RTK fix"};
+      const r = this.recent.slice(-RECORD_SAMPLES);
+      if (r.length < RECORD_SAMPLES / 2) return {ok: false, msg: "Hold still on the peg"};
+      const mean = {lat: avg(r, "lat"), lon: avg(r, "lon"), alt: avg(r, "alt")};
+      const spread = Math.max(...r.map(p => { const l = toLocal(mean, p); return Math.hypot(l[0], l[1]); }));
+      if (spread > RECORD_SPREAD) return {ok: false, msg: "Hold still on the peg"};
+      if (this.course == null) return {ok: false, msg: "Walk the wheel straight onto the peg, then Record"};
+      this.cal.push(Object.assign(mean, {course: this.course, spread}));
+      if (this.cal.length === 1) return {ok: true, n: 1, msg: "Recorded 1. Now turn the machine right round, wheel back on the same peg, and Record 2"};
+      const res = solveOffset(this.cal[0], this.cal[1]);
+      return Object.assign({ok: true, n: 2}, res);
+    }
     position(now) { return this.wheel(this.antenna(now), this.heading); }
     walkBearing(now) {
       const c = this.reader.course;
@@ -560,5 +617,5 @@
   }
 
   return {RTK_FIXED, STALE_MS, SETUP_TOL, PAINT_GATE, ON_LINE, ON_PEG, RUNUP, LINE_DONE, CUE_LEAD_S, TIP_SLACK, HEADING_SPEED,
-          WHEEL_DOWN, toLocal, offsetLL, checksumOk, NmeaReader, makeFrame, placeFrame, placementOf, movePlacement, rotatePlacement, nearestPeg, lineGeom, paintWindow, guideLine, wheelCue, guidePeg, Session};
+          WHEEL_DOWN, toLocal, offsetLL, offsetVector, solveOffset, checksumOk, NmeaReader, makeFrame, placeFrame, placementOf, movePlacement, rotatePlacement, nearestPeg, lineGeom, paintWindow, guideLine, wheelCue, guidePeg, Session};
 });

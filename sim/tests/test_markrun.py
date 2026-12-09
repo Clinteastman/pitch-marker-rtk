@@ -79,3 +79,31 @@ def test_placed_with_a_wheel_offset_starting_still():
     r = run_job("fixed", seed=4, wheel_offset=0.3, place={}, walker=Walker(seed=4, antenna_offset=0.3, start=(0.0, 0.0)))
     s = check_common(r)
     assert s["peg_max_cm"] < 6
+
+
+def test_wheel_ahead_and_to_the_side():
+    """The box 20 cm behind and 12 cm left of the wheel: with the offset set, the lines still land on the plan."""
+    s = check_common(run_job("fixed", seed=5, wheel_offset=0.2, wheel_side=0.12))
+    assert s["peg_max_cm"] < 6
+
+
+def test_side_offset_not_set_shows_up_as_a_shift():
+    """Same machine, offset left at 0: every line is about 12 cm out, which the score must catch."""
+    from pmsim.walker import Walker
+    r = run_job("fixed", seed=5, walker=Walker(seed=5, antenna_side=0.12))
+    assert r["summary"]["mean_cm"] > 8
+
+
+@pytest.mark.parametrize("fwd,side", [(0.3, 0.0), (0.12, -0.04), (-0.2, 0.15)])
+def test_calibrate_the_offset_on_a_peg(fwd, side):
+    """The walker does the settings' calibration: onto a peg, Record 1, round, back on, Record 2."""
+    from pmsim.markrun import run_calibration
+    r = run_calibration(fwd, side)["result"]
+    assert r["good"], r["problems"]
+    assert abs(r["fwd"] - fwd) < 0.02 and abs(r["right"] - side) < 0.02, r
+
+
+def test_calibration_with_a_bad_turn_is_not_good():
+    from pmsim.markrun import run_calibration
+    r = run_calibration(0.3, 0.1, turn_back=False)["result"]
+    assert not r["good"] and "further round" in r["problems"][0]

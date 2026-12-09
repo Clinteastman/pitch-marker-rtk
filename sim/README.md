@@ -165,13 +165,32 @@ Ian's idea: see where you are on a map, drop the pitch on it, turn it to fit, pr
 
 So Menu, **Satellite map (optional)** takes a tile address (with `{z}`, `{x}`, `{y}`) and its credit line, for a source you are allowed to use (for example under your own account). Without one, or if the tiles do not load, the map is a plain 10 m grid with you and the pitch on it, which still works for placing a pitch against where you stand.
 
-The map is our own small canvas code (web mercator tiles, pan, zoom), not Leaflet or MapLibre, to keep the page small for the ESP32: the whole page is about 80 KB. Only the tiles, if set, come from the internet. The placing maths is in `guidance.js` (`placeFrame`, `movePlacement`, `rotatePlacement`, `Session.usePlacement`, `snapToNearest`), with tests.
+#### Satellite map (optional): use your own free key
+
+The grid is the default. To see photos, get your own free key from a map provider and paste its tile address into the page. The key stays on your phone (in the browser's storage); it is never in this repo. Both providers below have a free tier and ask for an account, and both require their credit line on the map.
+
+**Esri (ArcGIS Location Platform)**
+1. Sign up for a free ArcGIS Location Platform account at [location.arcgis.com](https://location.arcgis.com/).
+2. Create an API key with the basemap (static basemap tiles) privilege ([how](https://developers.arcgis.com/documentation/security-and-authentication/api-key-authentication/)).
+3. In the page, Menu, Satellite map: paste the imagery tile address from Esri's [static basemap tiles docs](https://developers.arcgis.com/documentation/mapping-and-location-services/mapping/basemaps/introduction-static-basemap-tiles-service/), with your key on the end. It looks like `https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/imagery/static/tile/{z}/{y}/{x}?token=YOUR_KEY`.
+4. Credit: "Powered by Esri" and the imagery sources, as in Esri's [attribution rules](https://developers.arcgis.com/documentation/esri-and-data-attribution/).
+Terms: [ArcGIS terms of use](https://developers.arcgis.com/documentation/terms-of-use/).
+
+**MapTiler**
+1. Sign up for a free MapTiler Cloud account ([plans](https://www.maptiler.com/cloud/pricing/)); the key is on your account page.
+2. Paste the satellite tile address from MapTiler's [tiles API docs](https://docs.maptiler.com/cloud/api/tiles/), with your key. It looks like `https://api.maptiler.com/tiles/satellite-v4/{z}/{x}/{y}?key=YOUR_KEY`.
+3. Credit: as on MapTiler's [copyright page](https://www.maptiler.com/copyright/), for example "© MapTiler © OpenStreetMap contributors" and the imagery credit.
+Terms: [MapTiler terms](https://www.maptiler.com/terms/).
+
+Check the exact address on the provider's page: they change. The page fills in `{z}`, `{x}` and `{y}` in any order, and draws any tile size. If the tiles fail, it says so and shows the grid. So far the tile drawing is only checked against a local fake tile server, not a real provider.
+
+The map is our own small canvas code (web mercator tiles, pan, zoom), not Leaflet or MapLibre, to keep the page small for the ESP32: the whole page is about 90 KB. Only the tiles, if set, come from the internet. The placing maths is in `guidance.js` (`placeFrame`, `movePlacement`, `rotatePlacement`, `Session.usePlacement`, `snapToNearest`), with tests.
 
 ### Served by the rover
 
 The page will also be served by the rover's ESP32 over the phone's hotspot (`http://rover.local/pitch.html`). So:
 
-- It is self-contained: `pitch.html`, `guidance.js` and `pitch-layout.js`, about 80 KB in all, no fonts or scripts from anywhere else, relative links only.
+- It is self-contained: `pitch.html`, `guidance.js` and `pitch-layout.js`, about 90 KB in all, no fonts or scripts from anywhere else, relative links only.
 - The WebSocket address is the page's own host plus `/rover`. The Menu has a box to type another one (saved on the phone).
 - It works on plain http. **Keeping the screen on:** the Wake Lock API needs https, so on `http://rover.local` the page falls back to a tiny muted video playing in a loop. That trick is untested on a real phone. If the screen still goes off, set the phone's Auto-Lock to Never.
 - Bluetooth is optional (Chrome on Android or a PC, over https or localhost only). iPhone Safari uses the WebSocket.
@@ -182,7 +201,7 @@ The page will also be served by the rover's ESP32 over the phone's hotspot (`htt
 .venv\Scripts\python -m pmsim mark
 ```
 
-Marks the whole pitch in `fixed`, `realistic` and `lose-fix` modes (about 10-20 s each, faster than real time) and prints a table. `--modes fixed,dropouts`, `--seed`, `--heading`, `--length`, `--width`, `--in-goal`, `--wheel-offset 0.3`, `--no-tip` and `--json results.json` are there too. `run_job(place={...})` in `pmsim/markrun.py` sets the pitch up as if placed on a map instead (with a made-up placing error, and optionally the corner check). It needs Node.js, because the guidance is the page's own JavaScript.
+Marks the whole pitch in `fixed`, `realistic` and `lose-fix` modes (about 10-20 s each, faster than real time) and prints a table. `--modes fixed,dropouts`, `--seed`, `--heading`, `--length`, `--width`, `--in-goal`, `--wheel-offset 0.3`, `--wheel-side 0.12`, `--no-tip` and `--json results.json` are there too. `run_job(place={...})` in `pmsim/markrun.py` sets the pitch up as if placed on a map instead (with a made-up placing error, and optionally the corner check). It needs Node.js, because the guidance is the page's own JavaScript.
 
 How it fits together, ten times a simulated second:
 
@@ -197,7 +216,13 @@ The guidance gets the rover's real NMEA text, the same as the page. The walker s
 - **Setup.** Push the paint wheel onto peg A, stand still, press Record; the same on peg C. Each Record averages 2 s of RTK fixed positions and refuses if the rover is moving. The two pegs fix the origin and which way the pitch faces (rotation only, no stretching). If they are more than 5 cm further apart or closer than the width says, it warns. The setup is saved on the phone for next time.
 - **Position.** Latitude and longitude to metres with the WGS84 ellipsoid (the same maths as `pmsim/geo.py`), then rotated into pitch metres.
 - **Heading** comes from movement only: the RMC course above 0.3 m/s, or successive fixes 0.5 m apart. It holds the last heading when you stop. No phone compass, because the phone sits on a metal machine. On a line the map faces along the line.
-- **Wheel offset.** If the antenna is not over the paint wheel, set how far ahead the wheel is (metres along the way the machine goes, default 0). Everything (setup pegs, pegs, lines, the map) then uses the wheel. At setup it uses the way you pushed the machine onto the peg, so push it straight on and do the last few cm without turning it. With an offset set, the page needs to know which way the machine faces before it can say where the wheel is: after a saved setup or a map placement loaded with the machine standing still, it shows **WALK A FEW STEPS** (no guidance, no pegs marked) until you move about half a metre.
+- **Wheel offset.** If the antenna is not over the paint wheel, set where the wheel is from the antenna, in cm, facing the way the machine goes: **ahead** (+, or - for behind) and **right** (+, or - for left). Both default to 0. Everything (setup pegs, pegs, lines, the map) then uses the wheel; a small note on the map shows the offset in use ("offset 12 cm fwd, 4 cm left"). Older saved settings (one number) load as the ahead part.
+  - **Measure it:** tape from the point under the antenna to where the wheel touches the grass, along the machine and across it.
+  - **Or calibrate it on a peg** (Menu, Settings): walk the wheel straight onto any peg, stand still for a few seconds, **Record 1**. Walk on, loop round, and come back onto the same peg from the other side, **Record 2**. The wheel was in the same place both times, so the two antenna positions and the two directions give the offset (half way between them when the turn is 180 degrees; `solveOffset` in `guidance.js` solves it exactly). It shows the result, how far round you turned and how still you held, and says to try again if the turn was under 150 degrees, the offset is over 1.5 m, or you were not still. Then **Save** or **Try again**. The direction comes from walking on, so walk the last metre straight; a 5 degree error in it moves a 30 cm offset by about 2.6 cm.
+
+  | Offset in use, on the map | Offset settings and calibrating |
+  |---|---|
+  | ![offset note](screenshots/11-offset-note.jpg) | ![offset settings](screenshots/12-offset-settings.jpg) | At setup it uses the way you pushed the machine onto the peg, so push it straight on and do the last few cm without turning it. With an offset set, the page needs to know which way the machine faces before it can say where the wheel is: after a saved setup or a map placement loaded with the machine standing still, it shows **WALK A FEW STEPS** (no guidance, no pegs marked) until you move about half a metre.
 - **Lines.** Go to a start point 1 m before the line, then the cue band counts down to each put-down and lift, with "NOW" about 0.4 s early to allow for reaction time. Paint stops if the wheel is more than 10 cm off the line.
 - **Lifting the front tips the machine back** 5-10 degrees, so the antenna moves back a few cm. The guidance ignores a step back of up to 15 cm, so the cue does not flicker back to PAINTING.
 - **Pegs.** Distance to the nearest peg still to go in, "PEG HERE" within 2 cm.
@@ -231,6 +256,8 @@ Error is how far the paint was from the line, sideways. **Dash ends** is how far
 | dropouts | 8.2 | 2.1 | 32.4 / 9.4 | 7.5 / -1.1 | 57 (833) | 325 | 0 of 64 | 4257 (44) | 0 | 23 (3.7) | -0.5 |
 | fixed, wheel 0.3 m ahead | 8.1 | 2.1 | 26.2 / 8.3 | 4 / 0.9 | 44 (561) | 430 | 0 of 64 | 0 (0) | 0 | 23 (3) | -0.6 |
 | realistic, wheel 0.3 m ahead | 8.4 | 2.1 | 29.5 / 9.3 | 7 / -1.7 | 57 (814) | 315 | 0 of 64 | 44 (44) | 0 | 23 (3) | -0.6 |
+| fixed, wheel 0.2 m ahead, 0.12 m right | 8.3 | 2.1 | 33.1 / 8.7 | 5.3 / 0.6 | 50 (649) | 407 | 0 of 64 | 0 (0) | 0 | 23 (3.6) | -0.9 |
+| realistic, wheel 0.2 m ahead, 0.12 m right | 8.3 | 2.1 | 29.6 / 9.1 | 7.4 / -1.7 | 57 (812) | 291 | 0 of 64 | 44 (44) | 0 | 23 (3.6) | -0.9 |
 
 What it shows:
 
@@ -238,7 +265,8 @@ What it shows:
 - Losing the fix costs at most a reaction time of paint (44 cm here), and BACK UP stops it leaving gaps.
 - The sideways error is mostly the person's wobble, not the maths.
 - Dash ends land about 8-9 cm from plan on average. **Put-downs land 3-8 cm late; lifts are on time.** (Before a scoring fix these read about 15 cm late: the score dropped the first tick of each stroke.) Worth timing with Ian on the real machine before changing the cue's 0.4 s lead (`CUE_LEAD_S` in `guidance.js`).
-- A wheel 0.3 m ahead of the antenna makes no real difference, as long as the setup pegs use the wheel.
+- A wheel 0.3 m ahead of the antenna, or 0.2 m ahead and 0.12 m to the side, makes no real difference, as long as the offset is set. Left at 0 with the wheel 12 cm to the side, the lines are about 12 cm out on average and pegs up to 40 cm out (the setup pegs were approached from different directions), which the score shows.
+- **Calibrating on a peg** (`run_calibration` in `pmsim/markrun.py`, the walker doing it): 30 cm ahead comes back as 30.1 cm; 12 cm ahead, 4 cm left as 12.2 cm, 4.0 cm; 20 cm behind, 15 cm right as 20.2 cm, 14.3 cm. A 90 degree turn is called out.
 - **Placed on a map** (seed 1): placed exactly, it marks like a peg setup (pegs worst 3 cm). Placed 0.94 m out (0.8 m across, 0.5 m back), every peg is 93-97 cm out, all the same way: the shape holds, the whole pitch moves. Turned 0.5 degrees, the far corners move up to 62 cm. Standing on corner A and pressing Move to here pulls it back to a normal score.
 - Pegs far from the setup line are a few cm out. A 1 cm error on a setup peg over a 70 m baseline turns the pitch by about 0.01 degrees, which is about 2-3 cm 110 m away. Setup pegs further apart (say A and the far corner D) would shrink this.
 

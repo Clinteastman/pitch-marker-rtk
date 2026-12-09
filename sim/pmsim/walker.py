@@ -14,7 +14,7 @@ as paint in the wrong place. Human bits, kept simple:
 The machine: the paint wheel is at the front. Lifting the front tips the
 machine back on its rear wheels by 5 to 10 degrees, so an antenna 0.4 m up
 moves back a few cm (and a little sideways) while the front is up on a line.
-The antenna may also sit `antenna_offset` behind the wheel. The rover is
+The antenna may also sit `antenna_offset` behind the wheel and `antenna_side` to its left. The rover is
 given the antenna position; the walker's own x, y is the wheel, which is
 where the paint goes.
 
@@ -36,7 +36,7 @@ def _clip(v, lo, hi):
 class Walker:
     def __init__(self, start=(-3.0, -14.0), seed=None, react=0.4, walk_speed=1.4, paint_speed=1.1,
                  accel=1.0, wobble=0.03, steer_gain=1.5, timing_sd=0.08, placement_sd=0.003, hold=0.3,
-                 antenna_offset=0.0, antenna_height=0.4, tip=True):
+                 antenna_offset=0.0, antenna_height=0.4, tip=True, antenna_side=0.0):
         self.name = "walk"
         self.length = 0.0                 # Path compatibility: there is no fixed route
         self.rng = random.Random(seed)
@@ -54,6 +54,7 @@ class Walker:
         self.placement_sd = placement_sd
         self.hold = hold                  # the front is not flicked up and down faster than this, seconds
         self.antenna_offset = antenna_offset
+        self.antenna_side = antenna_side      # the wheel is this far right of the antenna (so the antenna is left)
         self.antenna_height = antenna_height
         self.tip_on = tip
         self.tip = 0.0                    # 0 = level, 1 = fully tipped back
@@ -232,7 +233,7 @@ class Walker:
         h = math.radians(self.bearing)
         fx, fy, rx, ry = math.sin(h), math.cos(h), math.cos(h), -math.sin(h)
         back = self.antenna_offset + self.tip * self.tip_back
-        side = self.tip * self.tip_side
+        side = self.tip * self.tip_side - self.antenna_side
         ax, ay = self.x - back * fx + side * rx, self.y - back * fy + side * ry
         course = math.degrees(math.atan2(self.vx, self.vy)) % 360 if self.speed > 0.05 else self.bearing
         return ax, ay, course

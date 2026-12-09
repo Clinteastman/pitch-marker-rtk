@@ -566,3 +566,78 @@ test("offset set, no direction yet: no wheel position, no peg guidance or markin
   z.feed(gga(at(0, 0, 0), 4), 0);
   assert.equal(z.screen(0).mode, "peg");
 });
+
+/* ---- the antenna-to-wheel offset in two parts, and calibrating it on a peg ---- */
+function antennaFor(wheelEN, fwd, right, h) { const d = G.offsetVector(fwd, right, h); return [wheelEN[0] - d[0], wheelEN[1] - d[1]]; }
+
+test("offset ahead and to the side: the wheel is where it should be, every way the machine faces", () => {
+  const s = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), wheelOffset: 0.3, wheelSide: 0.1});
+  assert.ok(near(s.wheel([0, 0], 0), [0.1, 0.3], 1e-9));     // facing +y: right is +x
+  assert.ok(near(s.wheel([0, 0], 90), [0.3, -0.1], 1e-9));   // facing +x: right is -y
+  assert.ok(near(s.wheel([0, 0], 180), [-0.1, -0.3], 1e-9));
+  assert.equal(s.wheel([0, 0], null), null);                  // no direction, no wheel
+  const side = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), wheelSide: -0.05});
+  assert.equal(side.hasOffset(), true);
+  assert.equal(side.wheel([1, 1], null), null);
+  // setup pegs pushed on along +x with the wheel 0.3 ahead and 0.1 right: the frame lands on the wheel
+  const t = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), wheelOffset: 0.3, wheelSide: 0.1});
+  let now = 0;
+  for (const [x, y] of [[0, 0], [70, 0]]) {
+    const ant = antennaFor([x, y], 0.3, 0.1, 90);
+    for (let d = 2; d > 0; d -= 0.1) { t.feed(gga(at(ant[0] - d, ant[1], 0), 4), now); now += 100; }
+    for (let i = 0; i < 20; i++) { t.feed(gga(at(ant[0], ant[1], 0), 4), now); now += 100; }
+    assert.equal(t.record(now - 100).ok, true);
+  }
+  assert.ok(Math.abs(t.frame.diff) < 0.005, t.frame.diff);
+  assert.ok(near(t.frame.toPitch(at(0, 0, 0)), [0, 0], 0.005), JSON.stringify(t.frame.toPitch(at(0, 0, 0))));
+});
+
+test("solveOffset: a known offset comes back, turned right round or not quite", () => {
+  for (const [fwd, right] of [[0.3, 0], [0.12, -0.04], [-0.2, 0.15]]) {
+    for (const [h1, h2] of [[0, 180], [37, 217], [90, 262]]) {
+      const a1 = antennaFor([0, 0], fwd, right, h1), a2 = antennaFor([0, 0], fwd, right, h2);
+      const r1 = Object.assign(latlon(a1[0], a1[1]), {course: h1}), r2 = Object.assign(latlon(a2[0], a2[1]), {course: h2});
+      const res = G.solveOffset(r1, r2);
+      assert.ok(Math.abs(res.fwd - fwd) < 0.001 && Math.abs(res.right - right) < 0.001, JSON.stringify(res));
+      assert.equal(res.good, true, res.problems.join());
+    }
+  }
+});
+
+test("solveOffset: a bad turn is called out", () => {
+  const rec = (h) => { const a = antennaFor([0, 0], 0.3, 0.1, h); return Object.assign(latlon(a[0], a[1]), {course: h}); };
+  const quarter = G.solveOffset(rec(0), rec(90));
+  assert.equal(quarter.good, false);
+  assert.match(quarter.problems[0], /further round/);
+  assert.ok(Math.abs(quarter.fwd - 0.3) < 0.001);              // still solvable, but noise matters more: not saved
+  const none = G.solveOffset(rec(0), rec(10));
+  assert.equal(none.good, false);
+  assert.equal(none.fwd, undefined);
+  assert.match(none.problems[0], /not turned round/);
+});
+
+test("calibrate on a peg, round trip: two records, then the saved offset puts the wheel on the peg", () => {
+  const fwd = 0.25, right = -0.08, peg = [3, 4];
+  const s = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup()});
+  let t = 0;
+  // Record 1: walked north onto the peg; Record 2: walked south onto it
+  for (const [h, dir] of [[0, [0, 1]], [180, [0, -1]]]) {
+    const a = antennaFor(peg, fwd, right, h);
+    for (let d = 2; d > 0; d -= 0.1) { s.feed(gga(at(a[0] - dir[0] * d, a[1] - dir[1] * d, 0), 4), t); t += 100; }
+    for (let i = 0; i < 20; i++) { s.feed(gga(at(a[0], a[1], 0), 4), t); t += 100; }
+    const r = s.calRecord(t - 100);
+    assert.equal(r.ok, true, r.msg);
+    if (h === 180) {
+      assert.equal(r.good, true, r.problems.join());
+      assert.ok(Math.abs(r.fwd - fwd) < 0.005 && Math.abs(r.right - right) < 0.005, JSON.stringify(r));
+      assert.ok(Math.abs(r.turn - 180) < 1);
+      // use it: standing as for Record 2, the wheel is on the peg
+      const u = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), wheelOffset: r.fwd, wheelSide: r.right});
+      assert.ok(near(u.wheel(a, 180), peg, 0.005));
+    }
+  }
+  // no direction yet: Record 1 refuses rather than guess
+  const still = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup()});
+  for (let i = 0; i < 20; i++) still.feed(gga(at(0, 0, 0), 4), i * 100);
+  assert.match(still.calRecord(1900).msg, /Walk the wheel straight onto the peg/);
+});

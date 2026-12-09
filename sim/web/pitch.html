@@ -23,6 +23,7 @@
   #mapBox{position:relative;flex:1;min-height:0}
   #map{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
   #off{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.7);font-size:22px;font-weight:800;padding:4px 10px;border-radius:8px}
+  #offNote{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.7);font-size:14px;font-weight:700;padding:3px 8px;border-radius:6px;display:none}
   #note{position:absolute;left:8px;right:8px;top:8px;background:rgba(0,0,0,.8);font-size:18px;font-weight:700;padding:8px 10px;border-radius:8px;display:none;max-width:62%}
   #bar{display:flex;gap:6px;padding:6px;background:#000}
   button{font:inherit;font-weight:800;min-height:56px;border:2px solid #444;background:#1c1c1c;color:#fff;border-radius:12px;padding:6px 10px;flex:1}
@@ -69,7 +70,7 @@
 <div id="top"><span id="step">Pitch marking</span><span class="fix q0" id="fix">Not connected</span></div>
 <div id="cue" class="c-info"><div id="cueText">CONNECT</div><div id="cueSub">tap Menu, then Connect</div></div>
 <div id="mapBox"><canvas id="map" aria-label="Moving map of the pitch: your line ahead, painted lines in white"></canvas>
-  <div id="off"></div><div id="note"></div></div>
+  <div id="off"></div><div id="offNote"></div><div id="note"></div></div>
 <div id="bar">
   <button id="btPrev" class="small">Back</button>
   <button id="btRecord" class="go">Record peg A</button>
@@ -99,16 +100,22 @@
   <p id="setupMsg" class="mute"></p>
 
   <h2>Settings</h2>
-  <label>Paint wheel ahead of the antenna <input type="number" id="wheel" step="0.05" inputmode="decimal"> m</label>
-  <p class="mute">Measure along the way the machine goes, antenna to where the wheel touches the grass. 0 if the antenna is over the wheel. Set it before the setup pegs.</p>
+  <div class="row">
+    <label>Wheel ahead <input type="number" id="wheelFwd" step="1" aria-label="Paint wheel ahead of the antenna, cm"> cm</label>
+    <label>Wheel right <input type="number" id="wheelSide" step="1" aria-label="Paint wheel right of the antenna, cm"> cm</label>
+  </div>
+  <p class="mute">From the antenna to where the paint wheel touches the grass, facing the way the machine goes: ahead (+) or behind (-), right (+) or left (-). 0 and 0 if the box sits right over the wheel. Set it before the setup pegs. Or measure it on a peg:</p>
+  <div class="row"><button id="btCal1">Record 1</button><button id="btCal2">Record 2</button></div>
+  <p class="mute" id="calMsg">Calibrate: walk the wheel straight onto any peg, stand still, Record 1. Walk on, loop round, come back onto the same peg from the other side, Record 2.</p>
+  <div class="row" id="calDone" style="display:none"><button id="btCalSave" class="go">Save</button><button id="btCalAgain">Try again</button></div>
   <label><input type="checkbox" id="auto" checked> Hands-free: pegs and lines move on by themselves</label>
   <label><input type="checkbox" id="sound" checked> Beep and buzz at PUT DOWN NOW and LIFT NOW</label>
   <label><input type="checkbox" id="simWalker"> Simulator: let the simulated walker press buttons</label>
   <p class="mute" id="awake">Screen awake: starts when you press Connect.</p>
   <h2>Satellite map (optional)</h2>
-  <label>Tile address <input id="tileUrl" placeholder="https://.../{z}/{y}/{x}" style="flex:1;min-width:0"></label>
-  <label>Credit <input id="tileCredit" placeholder="who the photos belong to" style="flex:1;min-width:0"></label>
-  <p class="mute">No map source is built in, because none we checked clearly allows free use in an open project. Paste a tile address you are allowed to use, with {z}, {x} and {y} in it, and its credit line. Without one, Place on map shows a plain 10 m grid with you on it.</p>
+  <label>Tile address <input id="tileUrl" type="url" placeholder="https://.../{z}/{x}/{y}.jpg?key=YOUR_KEY" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1;min-width:0"></label>
+  <label>Credit <input id="tileCredit" placeholder="the credit line the map provider asks for" style="flex:1;min-width:0"></label>
+  <p class="mute">No map source is built in, because none we checked clearly allows free use in an open project. Paste a tile address you are allowed to use, with {z}, {x} and {y} in it (a free key from Esri or MapTiler works: see the README), and the provider's credit line, which shows on the map. Both stay on this phone only. Without one, Place on map shows a plain 10 m grid with you on it.</p>
 </div>
 
 <div id="place" role="dialog" aria-label="Place the pitch on a map">
@@ -152,7 +159,9 @@ const local = /^(localhost|127\.0\.0\.1|\[::1\]|)$/.test(location.hostname);
 $("wsUrl").value = store.get(WS_KEY) || (location.protocol === "https:" ? "wss://" : "ws://") + (location.host || "localhost:8765") + "/rover";
 $("wsUrl").onchange = () => store.set(WS_KEY, $("wsUrl").value.trim() || null);
 $("simWalker").checked = local;
-$("wheel").value = store.get(WHEEL_KEY) || 0;
+// the antenna-to-wheel offset, metres: {fwd, side}. Older saves hold a single number, the forward part.
+const savedWheel = (v => typeof v === "number" ? {fwd: v, side: 0} : v && typeof v === "object" ? v : {fwd: 0, side: 0})(store.get(WHEEL_KEY));
+$("wheelFwd").value = Math.round((savedWheel.fwd || 0) * 100); $("wheelSide").value = Math.round((savedWheel.side || 0) * 100);
 
 /* ---- the job: pitch size, steps and the guidance session ---- */
 let size = Object.assign({}, PL.UNION), session = null, last = null, geoms = [], lineSteps = [];
@@ -160,18 +169,61 @@ function newSession(keepFrame) {
   const frame = keepFrame && session && session.frame ? (session.frame.placed ? {placed: session.frame.placed} : {pegs: session.frame.pegs}) : null;
   const old = session;
   session = new G.Session({steps: PL.rugbyUnion(size), setup: PL.defaultSetup(size), auto: $("auto").checked,
-                           wheelOffset: wheelOffset(), frame});
+                           wheelOffset: wheelOffset().fwd, wheelSide: wheelOffset().side, frame});
   if (old) session.carryFrom(old);   // keep the direction of travel, or the wheel offset is lost until you move
   geoms = session.steps.map(st => st.kind === "line" ? G.lineGeom(st) : null);
   lineSteps = session.steps.map((st, i) => i).filter(i => geoms[i]);
 }
-function wheelOffset() { const v = parseFloat($("wheel").value); return isFinite(v) ? Math.max(-2, Math.min(2, v)) : 0; }
+function wheelOffset() {
+  const m = id => { const v = parseFloat($(id).value); return isFinite(v) ? Math.max(-200, Math.min(200, v)) / 100 : 0; };
+  return {fwd: m("wheelFwd"), side: m("wheelSide")};
+}
+function offsetText() {
+  const w = wheelOffset(), cm = v => Math.round(Math.abs(v) * 100) + " cm";
+  const parts = [];
+  if (w.fwd) parts.push(cm(w.fwd) + (w.fwd > 0 ? " fwd" : " back"));
+  if (w.side) parts.push(cm(w.side) + (w.side > 0 ? " right" : " left"));
+  return parts.length ? "offset " + parts.join(", ") : "";
+}
 for (const k of ["len", "wid", "goal"]) {
   $(k).value = size[k];
   // keep the recorded pegs: the frame is worked out again against the new width, and warns if it no longer fits
   $(k).onchange = () => { const v = parseFloat($(k).value); if (v > 0) size[k] = v; newSession(true); update(); };
 }
-$("wheel").onchange = () => { session.wheelOffset = wheelOffset(); store.set(WHEEL_KEY, session.wheelOffset); update(); };
+$("wheelFwd").onchange = $("wheelSide").onchange = () => {
+  const w = wheelOffset();
+  session.wheelOffset = w.fwd; session.wheelSide = w.side; store.set(WHEEL_KEY, w); update();
+};
+
+/* calibrate the offset on a peg (the maths is solveOffset in guidance.js) */
+let calResult = null;
+function calSay(text) { $("calMsg").textContent = text; }
+$("btCal1").onclick = () => {
+  session.calReset(); calResult = null; $("calDone").style.display = "none";
+  const r = session.calRecord(now());
+  calSay(r.ok ? r.msg + "." : r.msg + ", then Record 1.");
+};
+$("btCal2").onclick = () => {
+  if (session.cal.length !== 1) return calSay("Record 1 first.");
+  const r = session.calRecord(now());
+  if (!r.ok) return calSay(r.msg + ", then Record 2.");
+  calResult = r;
+  const cm = v => Math.round(Math.abs(v) * 100) + " cm";
+  let text = r.fwd == null ? "" : "Wheel " + cm(r.fwd) + (r.fwd >= 0 ? " ahead" : " behind") + ", " + cm(r.right) + (r.right >= 0 ? " right" : " left") +
+    " of the antenna. Turned " + Math.round(r.turn) + " degrees between the records (aim for 180), held still to " + Math.max(1, Math.round(r.spread * 100)) + " cm.";
+  if (r.problems.length) text += " " + r.problems.join(". ") + ". Try again.";
+  calSay(text);
+  $("calDone").style.display = "";
+  $("btCalSave").style.display = r.good ? "" : "none";
+};
+$("btCalSave").onclick = () => {
+  if (!calResult || !calResult.good) return;
+  $("wheelFwd").value = Math.round(calResult.fwd * 100); $("wheelSide").value = Math.round(calResult.right * 100);
+  $("wheelFwd").onchange();
+  calSay("Saved: " + offsetText() + ". Redo the setup pegs if they were recorded with the old offset.");
+  $("calDone").style.display = "none"; session.calReset(); calResult = null;
+};
+$("btCalAgain").onclick = () => { session.calReset(); calResult = null; $("calDone").style.display = "none"; calSay("Start again: wheel straight onto the peg, stand still, Record 1."); };
 $("auto").onchange = () => { session.auto = $("auto").checked; };
 newSession(false);
 
@@ -315,6 +367,8 @@ function update() {
   const marking = sc.mode === "line" && sc.phase !== "approach" && sc.off != null && sc.ok;
   $("off").style.display = marking ? "" : "none";
   if (marking) $("off").textContent = Math.abs(sc.off) < 0.005 ? "on line" : cmText(sc.off) + (sc.off > 0 ? " right" : " left");
+  const ot = setup ? "" : offsetText();   // the antenna-to-wheel offset in use
+  $("offNote").style.display = ot ? "block" : "none"; $("offNote").textContent = ot;
 
   // buttons: Record during setup, otherwise small manual ones (hands-free needs none)
   $("btRecord").style.display = $("btPlace").style.display = setup ? "" : "none";
@@ -584,7 +638,7 @@ function placePaint() {
   c.fillStyle = "#1d3a22"; c.fillRect(0, 0, W, H);
   const shown = drawTiles(c, W, H);
   if (!shown) drawGrid(c, W, H);
-  $("attrib").textContent = shown ? tiles.credit : tiles.url ? "Map tiles did not load: 10 m grid" : "No map set: 10 m grid";
+  $("attrib").textContent = shown ? (tiles.credit || "Add the map's credit line in Menu") : tiles.url ? "Map tiles did not load: 10 m grid" : "No map set: 10 m grid";
   if (P.pl) {
     const f = G.placeFrame(P.pl), S = q => toScreen(f.toLL(q));
     const poly = [[0, -size.goal], [size.wid, -size.goal], [size.wid, size.len + size.goal], [0, size.len + size.goal]].map(S);

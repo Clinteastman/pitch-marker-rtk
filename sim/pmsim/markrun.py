@@ -61,17 +61,21 @@ class NodeGuide:
 
 
 def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -2.0, 50.0),
-            limit_s=4 * 3600, dt=0.1, outages=OUTAGES, walker=None, wheel_offset=0.0, tip=True, place=None):
+            limit_s=4 * 3600, dt=0.1, outages=OUTAGES, walker=None, wheel_offset=0.0, tip=True, place=None,
+            wheel_side=0.0):
     """Mark the pitch once. Returns a result dict (see score()).
 
     place: set the pitch up as if placed on a map instead of two pegs. A dict of
     dx, dy (metres across and up the pitch) and turn (degrees): how far the placing was off.
     {} is a perfect placing. With "snap": True the walker starts stood on peg A, the
     guidance moves the pitch so its nearest peg is there (the on-screen check), then marks.
+    wheel_offset, wheel_side: the paint wheel is this far ahead of and right of the antenna,
+    on the simulated machine and in the guidance's settings.
     """
     size = size or {"len": 100, "wid": 70, "goal": 10}
     snap = bool(place and place.get("snap"))
-    walker = walker or Walker(seed=seed, antenna_offset=wheel_offset, tip=tip, **({"start": (0.0, 0.0)} if snap else {}))
+    walker = walker or Walker(seed=seed, antenna_offset=wheel_offset, antenna_side=wheel_side, tip=tip,
+                              **({"start": (0.0, 0.0)} if snap else {}))
     rover = Rover(walker, origin=origin, heading=heading, mode=mode, mtu=0, seed=seed + 1000)
     guide = NodeGuide()
     wall0 = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
@@ -80,7 +84,7 @@ def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -
         if place is not None:
             place_msg = {"origin": {"lat": origin.lat, "lon": origin.lon, "alt": origin.alt}, "heading": heading,
                          "dx": place.get("dx", 0.0), "dy": place.get("dy", 0.0), "turn": place.get("turn", 0.0)}
-        init = guide.call(op="init", size=size, auto=True, wheelOffset=wheel_offset, place=place_msg)
+        init = guide.call(op="init", size=size, auto=True, wheelOffset=wheel_offset, wheelSide=wheel_side, place=place_msg)
         steps = init["steps"]
         geoms = {int(k): v for k, v in init["geoms"].items()}
         strokes = {}          # step -> [stroke], stroke = [(x, y, fixed)]
@@ -143,6 +147,43 @@ def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -
     return {"mode": mode, "seed": seed, "heading": heading, "done": done, "minutes": round(t / 60, 1),
             "walked_m": round(walked), "bad_paint": bad_paint, "frame": frame, "lines": lines, "pegs": pegs,
             "summary": summarise(lines, pegs)}
+
+
+def run_calibration(fwd, side, seed=1, heading=37.0, origin=Origin(52.0, -2.0, 50.0), dt=0.1, limit_s=300.0,
+                    turn_back=True):
+    """The settings' "calibrate on a peg", walked by the simulated person with the wheel fwd ahead
+    of and side right of the antenna: walk onto a peg at (0, 0) heading up the pitch, Record 1,
+    walk on, come back the other way onto the same peg, Record 2. Returns the page's answer.
+    turn_back=False comes back on from the side instead (a bad turn, for the check)."""
+    walker = Walker(seed=seed, antenna_offset=fwd, antenna_side=side, start=(0.0, -6.0))
+    rover = Rover(walker, origin=origin, heading=heading, mode="fixed", mtu=0, seed=seed + 1000)
+    guide = NodeGuide()
+    wall0 = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
+    route = [((0.0, -3.0), False), ((0.0, 0.0), True), ((0.0, 3.0), False),
+             ((0.0, 0.0), True)] if turn_back else [((0.0, -3.0), False), ((0.0, 0.0), True),
+                                                     ((-3.0, 0.0), False), ((0.0, 0.0), True)]
+    out = {"fwd_true": fwd, "side_true": side, "records": []}
+    try:
+        guide.call(op="init", size={"len": 100, "wid": 70, "goal": 10}, auto=True, wheelOffset=0, wheelSide=0)
+        t, i = 0.0, 0
+        while t < limit_s and i < len(route):
+            text, _ = rover.step(t, wall=wall0 + timedelta(seconds=t), now=t)
+            r = guide.call(op="tick", t=round(t * 1000), nmea=text or "")
+            pt, rec = route[i]
+            walker.see({"mode": "setup", "setupPt": list(pt), "setupIdx": i, "ok": r["screen"]["ok"], "step": 0}, t)
+            if math.dist((walker.x, walker.y), pt) < 0.01 and walker.still > (2.5 if rec else 0.3):
+                if rec:
+                    res = guide.call(op="calRecord", t=round(t * 1000))
+                    out["records"].append(res)
+                    if not res["ok"]:
+                        break
+                    out["result"] = res
+                i += 1
+            t += dt
+    finally:
+        rover.close()
+        guide.close()
+    return out
 
 
 def paint_tick(strokes, stroke, painting, step, prev, prev_ok, cur, ok):
@@ -213,7 +254,8 @@ def table(results):
 def main(args):
     results = []
     for mode in args.modes.split(","):
-        res = run_job(mode=mode.strip(), seed=args.seed, heading=args.heading, wheel_offset=args.wheel_offset, tip=not args.no_tip,
+        res = run_job(mode=mode.strip(), seed=args.seed, heading=args.heading, wheel_offset=args.wheel_offset,
+                      wheel_side=args.wheel_side, tip=not args.no_tip,
                       size={"len": args.length, "wid": args.width, "goal": args.in_goal})
         results.append(res)
         s = res["summary"]
