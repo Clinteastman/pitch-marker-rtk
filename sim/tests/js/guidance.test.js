@@ -172,6 +172,15 @@ test("setup: two pegs, then live position in pitch metres", () => {
   assert.equal(sc.mode, "peg");
 });
 
+test("setup: Record again starts the setup over", () => {
+  const s = session();
+  let t = setUp(s, 0, 0);
+  for (let i = 0; i < 20; i++) { s.feed(gga(at(0, 0, 0), 4), t); t += 100; }
+  assert.equal(s.record(t - 100).ok, true);
+  assert.equal(s.frame, null);
+  assert.equal(s.screen(t - 100).setupName, "C");
+});
+
 test("setup: warns when the pegs do not match the width", () => {
   const s = new G.Session({steps: L.rugbyUnion({wid: 69.9}), setup: L.defaultSetup({wid: 69.9})});
   setUp(s, 0, 0, 70);   // stood on pegs 70 m apart, plan says 69.9

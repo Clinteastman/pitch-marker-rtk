@@ -182,7 +182,7 @@
 
     /* record the setup peg the rover is stood on now */
     record(now) {
-      if (this.frame && this.recorded.length >= 2) this.recorded = [];   // start the setup again
+      if (this.frame) { this.recorded = []; this.frame = null; }   // start the setup again: back to setup mode
       if (!this.fixed(now)) return {ok: false, msg: "Wait for RTK fix"};
       const r = this.recent.slice(-RECORD_SAMPLES);
       if (r.length < RECORD_SAMPLES / 2) return {ok: false, msg: "Hold still on the peg"};

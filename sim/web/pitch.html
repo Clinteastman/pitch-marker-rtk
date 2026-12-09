@@ -95,7 +95,8 @@ function newSession(keepFrame) {
 }
 for (const k of ["len", "wid", "goal"]) {
   $(k).value = size[k];
-  $(k).onchange = () => { const v = parseFloat($(k).value); if (v > 0) size[k] = v; newSession(false); render(); };
+  // keep the recorded pegs: the frame is worked out again against the new width, and warns if it no longer fits
+  $(k).onchange = () => { const v = parseFloat($(k).value); if (v > 0) size[k] = v; newSession(true); render(); };
 }
 $("auto").onchange = () => { session.auto = $("auto").checked; };
 newSession(false);
