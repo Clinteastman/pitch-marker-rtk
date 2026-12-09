@@ -536,3 +536,33 @@ test("every way the frame changes keeps the heading, the paint trail and the peg
   c.resetSetup();
   assert.equal(c.heading, null);
 });
+
+test("offset set, no direction yet: no wheel position, no peg guidance or marking until it moves (Codex P2)", () => {
+  const O50 = {lat: O.lat, lon: O.lon, alt: 50};
+  for (const load of [s => s.usePlacement({origin: O50, heading: 0}), s => s.useFrame({placed: {origin: O50, heading: 0}})]) {
+    const s = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), auto: true, wheelOffset: 0.3});
+    load(s);
+    while (s.steps[s.index].kind !== "peg") s.next();
+    const step = s.index;
+    // standing still with the antenna right on peg A: the wheel is 30 cm off somewhere, so say nothing
+    let t = 0, sc;
+    for (let i = 0; i < 30; i++) { s.feed(gga(at(0, 0, 0), 4), t); sc = s.screen(t); t += 100; }
+    assert.equal(sc.mode, "direction");
+    assert.equal(sc.pos, null);
+    assert.equal(sc.cue.text, "WALK A FEW STEPS");
+    assert.equal(sc.paint, false);
+    assert.equal(Object.keys(s.marked).length, 0, "marked a peg with no wheel position");
+    assert.match(s.markPeg(t - 100).msg, /Walk forward/);
+    assert.equal(s.index, step);
+    // walk 1 m north (pitch +y): now the wheel is 30 cm ahead of the antenna and guidance comes back
+    for (let y = 0.1; y <= 1.001; y += 0.1) { s.feed(gga(at(0, y, 0), 4), t); sc = s.screen(t); t += 100; }
+    assert.equal(sc.mode, "peg");
+    assert.ok(near(sc.pos, [0, 1.3], 0.01), JSON.stringify(sc.pos));
+  }
+  // with no offset the antenna is the wheel: guidance from the first fix, as before
+  const z = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), auto: true});
+  z.usePlacement({origin: O50, heading: 0});
+  while (z.steps[z.index].kind !== "peg") z.next();
+  z.feed(gga(at(0, 0, 0), 4), 0);
+  assert.equal(z.screen(0).mode, "peg");
+});

@@ -35,7 +35,7 @@
   .c-down-now{background:#fff;color:#000;box-shadow:inset 0 0 0 10px #00c853}
   .c-lift-now,.c-off-line,.c-no-fix-lift{background:#d50000}
   .c-no-fix{background:#616161}
-  .c-front-up,.c-go,.c-back,.c-setup,.c-peg{background:#0d47a1}
+  .c-front-up,.c-go,.c-back,.c-setup,.c-peg,.c-direction{background:#0d47a1}
   .c-peg-here{background:#00c853;color:#000}
   .c-done,.c-info{background:#263238}
   /* the menu: link, setup and settings, out of the way while walking */
@@ -354,6 +354,7 @@ function draw() {
     return;
   }
   if (sc.pos) { lastPos = sc.pos; if (sc.heading != null) lastHeading = sc.heading; }
+  else if (sc.mode === "direction" && sc.antennaPos) lastPos = sc.antennaPos;   // grey marker until the wheel is known
   const me = lastPos;
   if (!me) { whole({x: 10, y: 10, w: W - 20, h: H - 20}, sc, false); return; }
   const cx = W / 2, cy = H * 0.74, k = (cy - 8) / AHEAD_M;

@@ -70,3 +70,12 @@ def test_placed_then_snapped_to_a_corner():
     r = run_job(mode="fixed", seed=6, place={"dx": 0.8, "dy": -0.5, "snap": True})
     check_common(r)
     assert 85 < r["frame"]["snapped_cm"] < 100
+
+
+def test_placed_with_a_wheel_offset_starting_still():
+    """Placed on a map, wheel 0.3 m ahead, the machine standing still at the start: the screen asks for
+    a few steps before any guidance (no wheel position without a direction), then marks as usual."""
+    from pmsim.walker import Walker
+    r = run_job("fixed", seed=4, wheel_offset=0.3, place={}, walker=Walker(seed=4, antenna_offset=0.3, start=(0.0, 0.0)))
+    s = check_common(r)
+    assert s["peg_max_cm"] < 6

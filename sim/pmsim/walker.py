@@ -126,6 +126,8 @@ class Walker:
                 self._press(("next", s["step"]))
         elif not s["ok"]:
             pass   # grey screen: stop, front up
+        elif mode == "direction":
+            want_v = 0.5   # "walk a few steps": straight on, so the guidance learns which way the wheel is
         elif mode == "peg" or (mode == "line" and s.get("phase") == "approach"):
             if s.get("toTarget") and not s.get("onTarget"):
                 dx, dy = s["toTarget"]

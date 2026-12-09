@@ -25,6 +25,7 @@
   "use strict";
 
   const RTK_FIXED = 4;
+  const DIRECTION_MSG = "Walk forward a few steps so it knows which way the wheel is";
   const STALE_MS = 500;        // no GGA for this long: treat the position as lost, paint off
   const SETUP_TOL = 0.05;      // warn if the setup pegs are further apart or closer than this, metres
   const PAINT_GATE = 0.10;     // paint off if more than this far off the line, metres
@@ -335,10 +336,8 @@
        With a wheel offset and no known direction yet it refuses rather than guess. */
     wheelIn(frame, now) {
       if (!this.fixed(now)) return {msg: "Wait for RTK fix"};
-      const a = frame.toPitch(this.reader.pos);
-      if (!this.wheelOffset) return {p: a};
-      if (this.course == null) return {msg: "Push the machine a step onto the peg, so it knows which way the wheel is"};
-      return {p: this.wheel(a, frame.bearing(this.course))};
+      const p = this.wheel(frame.toPitch(this.reader.pos), this.course == null ? null : frame.bearing(this.course));
+      return p ? {p} : {msg: "Push the machine a step onto the peg, so it knows which way the wheel is"};
     }
     /* the planned peg nearest the wheel, for placement pl: how far off a placed pitch is on the ground */
     checkPlacement(pl, now) {
@@ -384,11 +383,15 @@
       const dx = a[0] - this.anchor[0], dy = a[1] - this.anchor[1];
       if (Math.hypot(dx, dy) >= 0.5) { this.heading = (Math.atan2(dx, dy) / D2R + 360) % 360; this.anchor = a; }
     }
-    /* the paint wheel: the antenna moved wheelOffset along heading h */
+    /* The paint wheel: the antenna moved wheelOffset along heading h. The one place a wheel position
+       is made: with an offset set and no direction known yet (a saved setup or placement loaded with
+       the machine standing still) there is no wheel position, rather than the antenna's. */
     wheel(a, h) {
-      if (!a || !this.wheelOffset || h == null) return a;
+      if (!a || !this.wheelOffset) return a;
+      if (h == null) return null;
       return [a[0] + this.wheelOffset * Math.sin(h * D2R), a[1] + this.wheelOffset * Math.cos(h * D2R)];
     }
+    needsDirection(now) { return !!(this.frame && this.wheelOffset && this.heading == null && this.fixed(now)); }
     position(now) { return this.wheel(this.antenna(now), this.heading); }
     walkBearing(now) {
       const c = this.reader.course;
@@ -401,6 +404,7 @@
     /* mark the nearest open peg of a peg step here */
     markPeg(now) {
       const step = this.steps[this.index], p = this.position(now);
+      if (!p && this.needsDirection(now)) return {ok: false, msg: DIRECTION_MSG};
       if (!p || step.kind !== "peg") return {ok: false, msg: "Wait for RTK fix"};
       const open = this.openPoints(step);
       if (!open.length) return {ok: false, msg: "All pegs in this step are in"};
@@ -428,6 +432,10 @@
       const heading = g && this.phase !== "approach" ? g.bearing : this.heading;
       const p = this.wheel(a, heading);
       Object.assign(base, {pos: p, antennaPos: a, heading, speed: this.reader.speed, bearing, setupDiff: this.frame.diff, setupOk: this.frame.ok});
+      // a fix but no wheel position (offset set, direction not known yet): no guidance, no pegs marked
+      if (a && !p && (step.kind === "line" || step.kind === "peg"))
+        return Object.assign(base, {mode: "direction", paint: false, say: DIRECTION_MSG,
+                                    cue: {state: "direction", text: "WALK A FEW STEPS", sub: "so it knows where the wheel is"}});
       if (step.kind === "line") return Object.assign(base, this.lineScreen(step, p, bearing, now, g));
       if (step.kind === "peg" && step.pts && step.pts.length) return Object.assign(base, this.pegScreen(step, p, bearing, now));
       if (step.kind === "done") return Object.assign(base, {mode: "done", paint: false, say: "Pitch finished", cue: {state: "done", text: "PITCH DONE", sub: ""}});
