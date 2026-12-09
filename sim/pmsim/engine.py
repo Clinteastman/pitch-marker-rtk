@@ -118,7 +118,12 @@ class Rover:
         q = self.quality_at(t, now)
         self.quality = q
 
-        x, y, course = self.path.at(self.speed * t)
+        if hasattr(self.path, "advance"):   # a walker that steers itself (pmsim.walker)
+            x, y, course = self.path.advance(t, dt)
+            speed = self.path.speed
+        else:
+            x, y, course = self.path.at(self.speed * t)
+            speed = self.speed
         east, north = rotate(x, y, self.heading)
         sigma = SIGMA[q] * self.noise_scale
         east += sigma * self.drift[0].step(dt) + self.rng.gauss(0, sigma * 0.3)
@@ -132,7 +137,7 @@ class Rover:
             age = (t % 1.0) if q in (nmea.DGPS, nmea.RTK_FLOAT, nmea.RTK_FIXED) else None
         sats = SATS[q] + (self.rng.randint(-1, 1) if q else 0)
         fix = nmea.Fix(time=wall, lat=lat, lon=lon, alt=alt, quality=q, sats=sats,
-                       hdop=0.6 if q >= 4 else 1.2, corr_age=age, speed_ms=self.speed,
+                       hdop=0.6 if q >= 4 else 1.2, corr_age=age, speed_ms=speed,
                        course=(course + self.heading) % 360,
                        sd_lat=max(sigma, 0.005), sd_lon=max(sigma, 0.005), sd_alt=max(sigma * 2, 0.01))
         self.last_fix = fix

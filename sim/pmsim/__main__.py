@@ -1,4 +1,4 @@
-"""Command line: python -m pmsim rover | ntrip | sourcetable
+"""Command line: python -m pmsim rover | mark | ntrip | sourcetable
 
 Run from the sim/ folder. See sim/README.md.
 """
@@ -33,7 +33,12 @@ async def run_rover(args):
     log_file = None
     if not args.no_log:
         log_file = SIM_DIR / "logs" / f"rtcm-{datetime.now():%Y%m%d-%H%M%S}.rtcm3"
-    rover = Rover(paths.by_name(args.path), origin=Origin(lat, lon, args.alt), heading=args.heading,
+    if args.path == "walk":   # a simulated person steered by the pitch page (web/pitch.html)
+        from .walker import Walker
+        path = Walker(seed=args.seed)
+    else:
+        path = paths.by_name(args.path)
+    rover = Rover(path, origin=Origin(lat, lon, args.alt), heading=args.heading,
                   speed=args.speed, mode=args.mode, noise_scale=args.noise, mtu=args.mtu,
                   seed=args.seed, rtcm_log=log_file)
     hub = Hub(rover, rate_hz=args.rate)
@@ -135,7 +140,8 @@ def main(argv=None):
 
     r = sub.add_parser("rover", help="run the fake rover")
     r.add_argument("--transport", choices=("ws", "ble", "both"), default="ws")
-    r.add_argument("--path", choices=("line", "rect", "pitch"), default="rect")
+    r.add_argument("--path", choices=("line", "rect", "pitch", "walk"), default="rect",
+                   help="walk = a simulated person who follows web/pitch.html")
     r.add_argument("--mode", choices=MODES, default="fixed")
     r.add_argument("--origin", type=latlon, default=(52.0, -2.0), help="LAT,LON of the path start")
     r.add_argument("--alt", type=float, default=50.0, help="height above sea level, metres")
@@ -161,6 +167,15 @@ def main(argv=None):
     n.add_argument("--seconds", type=float, default=60)
     n.add_argument("--save", help="also save the raw RTCM to this file")
 
+    k = sub.add_parser("mark", help="mark a whole rugby pitch with no browser and score the paint")
+    k.add_argument("--modes", default="fixed,realistic,lose-fix", help="fix modes to run, comma separated")
+    k.add_argument("--seed", type=int, default=1)
+    k.add_argument("--heading", type=float, default=37.0, help="compass direction the pitch faces")
+    k.add_argument("--length", type=float, default=100.0, help="try line to try line, metres")
+    k.add_argument("--width", type=float, default=70.0)
+    k.add_argument("--in-goal", type=float, default=10.0)
+    k.add_argument("--json", help="also save the full results here")
+
     s = sub.add_parser("sourcetable", help="list a caster's mountpoints nearest a place (no login)")
     s.add_argument("--caster", default="rtk2go.com")
     s.add_argument("--port", type=int, default=2101)
@@ -170,6 +185,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
+    if args.cmd == "mark":
+        from . import markrun
+        return markrun.main(args)
     fn = {"rover": run_rover, "ntrip": run_ntrip, "sourcetable": run_sourcetable}[args.cmd]
     try:
         return asyncio.run(fn(args)) or 0

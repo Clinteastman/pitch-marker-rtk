@@ -1,6 +1,7 @@
 """Runs the rover at 10 Hz and fans its output out to every connected transport."""
 
 import asyncio
+import json
 import logging
 import time
 
@@ -33,6 +34,17 @@ class Hub:
         self.rover.receive_rtcm(data)
         return True
 
+    def screen_in(self, text):
+        """Simulator only: the pitch page's guidance screen, for the simulated walker to follow."""
+        walker = self.rover.path
+        if hasattr(walker, "see"):
+            try:
+                screen = json.loads(text).get("screen")
+            except (ValueError, AttributeError):
+                return
+            if isinstance(screen, dict):
+                walker.see(screen, self.rover.last_t or 0.0)
+
     async def _send_all(self, method, payload):
         for sink in list(self.sinks):
             try:
@@ -52,6 +64,15 @@ class Hub:
             text, status = self.rover.step(t, now=now)
             if text:
                 await self._send_all("send_nmea", text.encode("ascii"))
+            intent = getattr(self.rover.path, "intent", None)
+            if intent:   # the walker wants a button pressed: the page does it if Auto is ticked
+                for sink in list(self.sinks):
+                    if hasattr(sink, "send_sim"):
+                        try:
+                            await sink.send_sim(json.dumps({"walker": intent}))
+                        except Exception as e:
+                            log.info("dropping a client: %s", e)
+                            self.sinks.discard(sink)
             packed = status.pack()
             if now - last_status >= self.status_period or (prev_status and packed[1] != prev_status[1]):
                 await self._send_all("send_status", packed)

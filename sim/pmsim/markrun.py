@@ -1,0 +1,189 @@
+"""Mark a whole rugby pitch with no browser, then score the paint.
+
+Faster than real time, in lock step at 10 Hz:
+
+    rover (fix mode, noise) --NMEA--> guidance.js in Node --screen--> walker --> rover ...
+
+The guidance is the same file the page uses (web/guidance.js), fed the
+rover's real NMEA text. The walker only sees the screen. Scoring uses the
+walker's true position, which only the simulator knows.
+"""
+
+import json
+import math
+import shutil
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from . import rtcm
+from .engine import Rover
+from .geo import Origin
+from .scoring import score_line
+from .walker import Walker
+
+SIM_DIR = Path(__file__).resolve().parents[1]
+GUIDE_JS = SIM_DIR / "headless" / "guide-stdio.js"
+
+# realistic mode: the phone's corrections stop for a while, as a hotspot might.
+# Times are after the pegs are in (about 16 min), so they land mid-line.
+OUTAGES = ((1100.0, 1112.0), (1700.0, 1725.0), (2300.0, 2312.0))
+
+
+class GuideError(RuntimeError):
+    pass
+
+
+class NodeGuide:
+    """web/guidance.js running in Node, one JSON line each way."""
+
+    def __init__(self):
+        node = shutil.which("node")
+        if not node:
+            raise GuideError("needs Node.js on the PATH to run web/guidance.js")
+        self.proc = subprocess.Popen([node, str(GUIDE_JS)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     text=True, encoding="utf-8", bufsize=1)
+
+    def call(self, **msg):
+        self.proc.stdin.write(json.dumps(msg) + "\n")
+        self.proc.stdin.flush()
+        line = self.proc.stdout.readline()
+        if not line:
+            raise GuideError("guidance process ended")
+        out = json.loads(line)
+        if "error" in out:
+            raise GuideError(out["error"])
+        return out
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(timeout=5)
+
+
+def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -2.0, 50.0),
+            limit_s=4 * 3600, dt=0.1, outages=OUTAGES, walker=None):
+    """Mark the pitch once. Returns a result dict (see score())."""
+    size = size or {"len": 100, "wid": 70, "goal": 10}
+    walker = walker or Walker(seed=seed)
+    rover = Rover(walker, origin=origin, heading=heading, mode=mode, mtu=0, seed=seed + 1000)
+    guide = NodeGuide()
+    wall0 = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
+    try:
+        init = guide.call(op="init", size=size, auto=True)
+        steps = init["steps"]
+        geoms = {int(k): v for k, v in init["geoms"].items()}
+        strokes = {}          # step -> [stroke], stroke = [(x, y, fixed)]
+        stroke = None
+        pegs, frame = [], None
+        bad_paint = 0         # screens that said paint without an RTK fix: must stay 0
+        walked = 0.0
+        last_xy = (walker.x, walker.y)
+        sent = -1
+        t, done = 0.0, False
+        while t < limit_s:
+            if mode == "realistic" and not any(a <= t < b for a, b in outages) and int(t) != sent:
+                sent = int(t)
+                rover.receive_rtcm(rtcm.fake_epoch(sent), now=t)
+            text, _ = rover.step(t, wall=wall0 + timedelta(seconds=t), now=t)
+            r = guide.call(op="tick", t=round(t * 1000), nmea=text or "")
+            s = r["screen"]
+            if s.get("paint") and not (s["ok"] and s["q"] == 4):
+                bad_paint += 1
+            for m in r["marks"]:
+                tx, ty = m["target"]
+                pegs.append({"step": m["step"], "title": steps[m["step"]]["title"], "target": m["target"],
+                             "err_cm": round(math.hypot(walker.x - tx, walker.y - ty) * 100, 1)})
+            walker.see(s, t)
+            if walker.intent == "record":
+                rr = guide.call(op="record", t=round(t * 1000))
+                if not rr["ok"]:
+                    walker.failed("record")
+                elif rr["frame"]:
+                    frame = rr["frame"]
+            elif walker.intent == "next":
+                guide.call(op="next")
+
+            walked += math.dist(last_xy, (walker.x, walker.y))
+            last_xy = (walker.x, walker.y)
+            if walker.paint and walker.paint_step in geoms:
+                if stroke is None:
+                    stroke = []
+                    strokes.setdefault(walker.paint_step, []).append(stroke)
+                stroke.append((walker.x, walker.y, bool(s["ok"])))
+            else:
+                stroke = None
+            if s.get("mode") == "done":
+                done = True
+                break
+            t += dt
+    finally:
+        rover.close()
+        guide.close()
+
+    lines = []
+    for i, g in sorted(geoms.items()):
+        res = score_line(g, strokes.get(i, []))
+        res.update(step=i, title=steps[i]["title"])
+        lines.append(res)
+    return {"mode": mode, "seed": seed, "heading": heading, "done": done, "minutes": round(t / 60, 1),
+            "walked_m": round(walked), "bad_paint": bad_paint, "frame": frame, "lines": lines, "pegs": pegs,
+            "summary": summarise(lines, pegs)}
+
+
+def summarise(lines, pegs):
+    pts = sum(ln["points"] for ln in lines)
+    return {
+        "max_cm": max((ln["max_cm"] or 0) for ln in lines),
+        "mean_cm": round(sum((ln["mean_cm"] or 0) * ln["points"] for ln in lines) / pts, 1) if pts else None,
+        "gaps": sum(ln["gaps"] for ln in lines), "gap_cm": sum(ln["gap_cm"] for ln in lines),
+        "over_cm": sum(ln["over_cm"] for ln in lines),
+        "dashes": sum(ln["dashes"] for ln in lines), "missed": sum(ln["missed"] for ln in lines),
+        "nofix_cm": sum(ln["nofix_cm"] for ln in lines),
+        "nofix_max_cm": max(ln["nofix_max_cm"] for ln in lines),
+        "unpainted_lines": sum(1 for ln in lines if not ln["points"]),
+        "pegs": len(pegs), "peg_max_cm": max((p["err_cm"] for p in pegs), default=None),
+    }
+
+
+# ---- reports ----
+
+def _f(v):
+    return "-" if v is None else f"{v:g}"
+
+
+def table(results):
+    """Markdown: one row per line, max / mean cm for each mode; then a totals table."""
+    modes = [r["mode"] for r in results]
+    out = ["| Line | " + " | ".join(f"{m} max / mean cm" for m in modes) + " |",
+           "|---|" + "---|" * len(modes)]
+    for i, ln in enumerate(results[0]["lines"]):
+        cells = [f"{_f(r['lines'][i]['max_cm'])} / {_f(r['lines'][i]['mean_cm'])}" for r in results]
+        out.append(f"| {ln['title']} | " + " | ".join(cells) + " |")
+    out += ["", "| Mode | Max cm | Mean cm | Gaps (total cm) | Overspray cm | Missed dashes | Paint with no fix cm (longest)"
+                " | Paint called with no fix | Pegs (worst cm) | Time min | Walked m | Setup pegs off by cm |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in results:
+        s = r["summary"]
+        setup = f"{r['frame']['diff'] * 100:+.1f}" if r["frame"] else "-"
+        out.append(f"| {r['mode']} | {_f(s['max_cm'])} | {_f(s['mean_cm'])} | {s['gaps']} ({s['gap_cm']}) | {s['over_cm']}"
+                   f" | {s['missed']} of {s['dashes']} | {s['nofix_cm']} ({s['nofix_max_cm']}) | {r['bad_paint']} | {s['pegs']} ({_f(s['peg_max_cm'])})"
+                   f" | {r['minutes']} | {r['walked_m']} | {setup} |")
+    return "\n".join(out)
+
+
+def main(args):
+    results = []
+    for mode in args.modes.split(","):
+        res = run_job(mode=mode.strip(), seed=args.seed, heading=args.heading,
+                      size={"len": args.length, "wid": args.width, "goal": args.in_goal})
+        results.append(res)
+        s = res["summary"]
+        print(f"{mode}: {'finished' if res['done'] else 'NOT FINISHED'} in {res['minutes']} min simulated,"
+              f" max {s['max_cm']} cm, mean {s['mean_cm']} cm, gaps {s['gaps']}, missed dashes {s['missed']},"
+              f" paint with no fix {s['nofix_cm']} cm, paint called with no fix {res['bad_paint']}", flush=True)
+    print()
+    print(table(results))
+    if args.json:
+        Path(args.json).write_text(json.dumps(results, indent=1), encoding="utf-8")
+    ok = all(r["done"] and r["bad_paint"] == 0 for r in results)
+    return 0 if ok else 1

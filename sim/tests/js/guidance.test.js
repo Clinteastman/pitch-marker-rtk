@@ -1,0 +1,227 @@
+/* Unit tests for web/guidance.js and web/pitch-layout.js. No browser.
+   Run: node --test tests/js/   (pytest runs it too, in test_guidance_js.py) */
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("path");
+const G = require(path.join(__dirname, "..", "..", "web", "guidance.js"));
+const L = require(path.join(__dirname, "..", "..", "web", "pitch-layout.js"));
+
+/* ---- helpers: a flat-earth stand-in for the receiver, and NMEA to feed the session ---- */
+const O = {lat: 52, lon: -2, alt: 50};
+function latlon(e, n) {   // inverse of toLocal at O, to well under a mm over a pitch
+  const one = G.toLocal(O, {lat: O.lat + 1e-4, lon: O.lon + 1e-4});
+  return {lat: O.lat + n / one[1] * 1e-4, lon: O.lon + e / one[0] * 1e-4};
+}
+function cs(body) { let x = 0; for (const c of body) x ^= c.charCodeAt(0); return x.toString(16).toUpperCase().padStart(2, "0"); }
+function dm(v, digits) { const a = Math.abs(v), d = Math.floor(a), m = (a - d) * 60; return String(d).padStart(digits, "0") + m.toFixed(7).padStart(10, "0"); }
+function gga(p, q) {
+  const body = q ? `GNGGA,100000.00,${dm(p.lat, 2)},N,${dm(p.lon, 3)},${p.lon < 0 ? "W" : "E"},${q},28,0.6,50.00,M,48.50,M,1.0,0000`
+                 : "GNGGA,100000.00,,,,,0,00,99.9,,M,,M,,";
+  return `$${body}*${cs(body)}\r\n`;
+}
+function rmc(courseDeg, ms) {
+  const body = `GNRMC,100000.00,A,5200.0000000,N,00200.0000000,W,${(ms * 1.943844).toFixed(2)},${courseDeg.toFixed(1)},091226,,,R,V`;
+  return `$${body}*${cs(body)}\r\n`;
+}
+/* pitch faces compass bearing h: pitch (x, y) to east/north, as sim/pmsim/geo.py rotate() */
+function enOf(x, y, h) { const r = h * Math.PI / 180; return [x * Math.cos(r) + y * Math.sin(r), -x * Math.sin(r) + y * Math.cos(r)]; }
+function at(x, y, h) { const [e, n] = enOf(x, y, h); return latlon(e, n); }
+
+function setUp(session, h, now, wid = 70) {
+  let t = now;
+  for (const [x, y] of [[0, 0], [wid, 0]]) {
+    for (let i = 0; i < 20; i++) { session.feed(gga(at(x, y, h), 4), t); t += 100; }
+    const r = session.record(t - 100);
+    assert.equal(r.ok, true, r.msg);
+  }
+  return t;
+}
+
+/* ---- the layout ---- */
+test("layout has Ian's step shape and every line on the pitch", () => {
+  const steps = L.rugbyUnion();
+  const lines = steps.filter(s => s.kind === "line");
+  assert.equal(lines.length, 18);
+  assert.equal(steps.at(-1).kind, "done");
+  for (const s of steps) {
+    assert.ok(["peg", "line", "done"].includes(s.kind));
+    assert.equal(typeof s.title, "string");
+    if (s.kind === "peg") assert.ok(Array.isArray(s.pts));
+  }
+  for (const s of lines) {
+    for (const p of [s.from, s.to]) assert.ok(p[0] >= 0 && p[0] <= 70 && p[1] >= -10 && p[1] <= 110);
+    const g = G.lineGeom(s);
+    for (const [a, b] of g.runs) assert.ok(a >= 0 && b <= g.len + 1e-9 && b > a);
+  }
+  const five = steps.find(s => s.title === "Near 5 m line");
+  assert.deepEqual(five.dashes[0], [2.5, 7.5]);
+  assert.equal(steps.filter(s => s.along).length, 4);
+});
+
+test("layout follows the entered size", () => {
+  const steps = L.rugbyUnion({len: 94, wid: 68, goal: 8});
+  const right = steps.find(s => s.title === "Right touchline");
+  assert.deepEqual(right.from, [68, 102]);
+  assert.deepEqual(L.defaultSetup({wid: 68})[1].pt, [68, 0]);
+});
+
+/* ---- maths ---- */
+test("frame: two pegs give pitch metres at any heading", () => {
+  for (const h of [0, 37, 90, 200, 333]) {
+    const f = G.makeFrame(at(0, 0, h), at(70, 0, h), [0, 0], [70, 0]);
+    assert.ok(Math.abs(f.diff) < 1e-3 && f.ok);
+    assert.ok(Math.abs(((f.headingDeg - h) % 360 + 540) % 360 - 180) < 1e-3, `heading ${f.headingDeg} vs ${h}`);
+    for (const [x, y] of [[35, 50], [70, 110], [0, -10], [5, 95]]) {
+      const p = f.toPitch(at(x, y, h));
+      assert.ok(Math.hypot(p[0] - x, p[1] - y) < 0.002, `${x},${y} at ${h}: ${p}`);
+    }
+  }
+});
+
+test("frame: pegs a few cm out of place give a warning", () => {
+  const f = G.makeFrame(at(0, 0, 10), at(70.08, 0, 10), [0, 0], [70, 0]);
+  assert.equal(f.ok, false);
+  assert.ok(Math.abs(f.diff - 0.08) < 1e-3);
+  const g = G.makeFrame(at(0, 0, 10), at(70.03, 0, 10), [0, 0], [70, 0]);
+  assert.equal(g.ok, true);
+});
+
+test("frame: walking course turns into a pitch bearing", () => {
+  const f = G.makeFrame(at(0, 0, 37), at(70, 0, 37), [0, 0], [70, 0]);
+  assert.ok(Math.abs(f.bearing(37) - 0) < 1e-3);           // up the pitch
+  assert.ok(Math.abs(f.bearing(127) - 90) < 1e-3);         // across, left to right
+});
+
+/* ---- guidance for one line ---- */
+const UP = {kind: "line", from: [0, 0], to: [0, 10]};
+test("line: left and right follow the way the person walks", () => {
+  const g = G.lineGeom(UP);
+  const a = G.guideLine(g, [0.05, 4], 0);      // right of the line walking up it
+  assert.ok(a.off > 0.049 && !a.reversed);
+  const b = G.guideLine(g, [0.05, 4], 180);    // same spot walking down: that is their left
+  assert.ok(b.off < -0.049 && b.reversed);
+  const c = G.guideLine(g, [-0.05, 4], null);  // no course yet: take the line's direction
+  assert.ok(c.off < -0.049);
+});
+
+test("line: along, paint window and countdown for dashes both ways", () => {
+  const cross = {kind: "line", from: [0, 5], to: [70, 5], dashes: [[2.5, 7.5], [12.5, 17.5]]};
+  const g = G.lineGeom(cross);
+  assert.deepEqual(g.runs, [[2.5, 7.5], [12.5, 17.5]]);
+  let l = G.guideLine(g, [1, 5.02], 90);
+  assert.equal(l.inside, false);
+  assert.ok(Math.abs(l.nextChange - 1.5) < 1e-9);
+  l = G.guideLine(g, [3, 5], 90);
+  assert.ok(l.inside && Math.abs(l.nextChange - 4.5) < 1e-9);
+  // the same dashes on a line walked right to left come out as distances from its own start
+  const back = G.lineGeom({kind: "line", from: [70, 5], to: [0, 5], dashes: [[2.5, 7.5], [12.5, 17.5]]});
+  assert.deepEqual(back.runs.map(r => r.map(v => +v.toFixed(6))), [[52.5, 57.5], [62.5, 67.5]]);
+  // dashes up the pitch read as y
+  const upd = G.lineGeom({kind: "line", from: [5, 0], to: [5, 100], dashes: [[5, 10]], along: true});
+  assert.deepEqual(upd.runs, [[5, 10]]);
+  assert.equal(G.guideLine(g, [3, 5.2], 90).near, false);   // 20 cm off: paint gate shuts
+});
+
+test("peg: distance and direction in the person's frame", () => {
+  const p = G.guidePeg([1, 2], [0, 0], 0);
+  assert.ok(Math.abs(p.ahead - 2) < 1e-9 && Math.abs(p.right - 1) < 1e-9);
+  const q = G.guidePeg([1, 2], [0, 0], 90);   // facing +x: target is 1 m ahead, 2 m to the left
+  assert.ok(Math.abs(q.ahead - 1) < 1e-9 && Math.abs(q.right + 2) < 1e-9);
+  assert.equal(G.guidePeg([0, 0.01], [0, 0], null).on, true);
+});
+
+/* ---- NMEA ---- */
+test("reader joins chunks and drops bad checksums", () => {
+  const r = new G.NmeaReader();
+  const s = gga(latlon(1, 2), 4);
+  r.feed(s.slice(0, 20), 0);
+  assert.equal(r.pos, null);
+  r.feed(s.slice(20), 0);
+  assert.equal(r.pos.q, 4);
+  r.feed(s.replace("*", "0*"), 100);     // corrupted
+  assert.equal(r.bad, 1);
+  r.feed(rmc(45, 1.2), 100);
+  assert.equal(r.course.deg, 45);
+  r.feed(rmc(45, 0.05), 200);            // standing still: no course
+  assert.equal(r.course, null);
+});
+
+/* ---- the session ---- */
+function session() { return new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup()}); }
+
+test("setup: needs an RTK fix and a steady rover", () => {
+  const s = session();
+  s.feed(gga(at(0, 0, 0), 5), 0);
+  assert.equal(s.record(0).ok, false);                  // float
+  s.feed(gga(at(0, 0, 0), 4), 100);
+  assert.match(s.record(100).msg, /Hold still/);        // one sample is not enough
+  let t = 200;
+  for (let i = 0; i < 20; i++) { s.feed(gga(at(i * 0.01, 0, 0), 4), t); t += 100; }   // walking
+  assert.match(s.record(t).msg, /Hold still/);
+  assert.equal(s.screen(t).mode, "setup");
+});
+
+test("setup: two pegs, then live position in pitch metres", () => {
+  const s = session();
+  let t = setUp(s, 37, 0);
+  assert.ok(s.frame.ok && Math.abs(s.frame.diff) < 1e-3);
+  s.feed(gga(at(12, 34, 37), 4), t);
+  const sc = s.screen(t);
+  assert.ok(Math.hypot(sc.pos[0] - 12, sc.pos[1] - 34) < 0.002);
+  assert.equal(sc.mode, "peg");
+});
+
+test("setup: warns when the pegs do not match the width", () => {
+  const s = new G.Session({steps: L.rugbyUnion({wid: 69.9}), setup: L.defaultSetup({wid: 69.9})});
+  setUp(s, 0, 0, 70);   // stood on pegs 70 m apart, plan says 69.9
+  assert.equal(s.frame.ok, false);
+  assert.ok(Math.abs(s.frame.diff - 0.1) < 1e-3);
+  assert.equal(s.screen(10000).setupOk, false);
+});
+
+function toLine(s, title) { while (s.steps[s.index].title !== title) s.next(); }
+
+test("paint only on an RTK fix, and only while fresh", () => {
+  const s = session();
+  let t = setUp(s, 0, 0);
+  toLine(s, "Left touchline");
+  const walk = (y, q) => { s.feed(rmc(0, 1.1) + gga(at(0, y, 0), q), t); const sc = s.screen(t); t += 100; return sc; };
+  for (let y = -11.2; y < -10.5; y += 0.1) walk(y, 4);
+  let sc = walk(5, 4);
+  assert.equal(sc.phase, "mark");
+  assert.equal(sc.paint, true);
+  assert.equal(walk(5.1, 5).paint, false);              // float: paint off at once
+  assert.equal(walk(5.2, 1).paint, false);              // GPS only
+  assert.equal(walk(5.3, 0).paint, false);              // no fix
+  sc = walk(5.4, 4);                                    // back to fixed, but it walked past the paint
+  assert.equal(sc.phase, "back");
+  assert.equal(sc.paint, false);
+  assert.match(sc.say, /Back up 40 cm/);
+  sc = walk(5.0, 4);
+  assert.equal(sc.paint, true);                         // back where the paint stopped
+  // stale: no new GGA for 0.6 s
+  assert.equal(s.screen(t + 500).paint, false);
+  assert.equal(s.screen(t + 500).ok, false);
+});
+
+test("a line walked past its end is done, and auto moves on", () => {
+  const s = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), auto: true});
+  let t = setUp(s, 0, 0);
+  toLine(s, "Centre mark");
+  const i = s.index;
+  for (let y = 48.75; y < 50.6; y += 0.1) { s.feed(rmc(0, 1.1) + gga(at(35, y, 0), 4), t); s.screen(t); t += 100; }
+  assert.equal(s.index, i + 1);
+  assert.equal(s.screen(t).mode, "done");
+});
+
+test("pegs: auto marks the nearest peg once the rover stands on it", () => {
+  const s = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), auto: true});
+  let t = setUp(s, 0, 0);
+  toLine(s, "Dead-ball pegs, near end");
+  for (let i = 0; i < 12; i++) { s.feed(gga(at(70.01, -10, 0), 4), t); s.screen(t); t += 100; }
+  assert.ok(s.marked[s.index + ".1"]);                  // F, the nearer one
+  const sc = s.screen(t);
+  assert.deepEqual(sc.target, [0, -10]);
+  assert.ok(Math.abs(sc.dist - 70.01) < 0.01);
+});

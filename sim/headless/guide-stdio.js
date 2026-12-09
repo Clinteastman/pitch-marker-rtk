@@ -1,0 +1,51 @@
+/* Runs the page's guidance (web/guidance.js) with no browser, for the headless run.
+
+   python -m pmsim mark starts this with Node and talks to it in JSON lines,
+   one request, one reply, in lock step with simulated time:
+
+     {"op":"init","size":{"len":100,"wid":70,"goal":10},"auto":true}
+         -> {"steps":[...], "geoms":{"<step>":{"len","runs","from","to"}}, "setup":[...]}
+     {"op":"tick","t":<ms>,"nmea":"<sentences>"}  -> {"screen":{...}, "marks":[{"key","target","measured"}]}
+     {"op":"record","t":<ms>}                     -> {"ok","msg","frame":{"measured","expected","diff","ok"}|null}
+     {"op":"next"}                                -> {"step"}
+*/
+"use strict";
+const path = require("path");
+const readline = require("readline");
+const G = require(path.join(__dirname, "..", "web", "guidance.js"));
+const L = require(path.join(__dirname, "..", "web", "pitch-layout.js"));
+
+let session = null;
+
+function handle(msg) {
+  if (msg.op === "init") {
+    const steps = L.rugbyUnion(msg.size), setup = L.defaultSetup(msg.size);
+    session = new G.Session({steps, setup, auto: !!msg.auto});
+    const geoms = {};
+    steps.forEach((s, i) => { if (s.kind === "line") { const g = G.lineGeom(s); geoms[i] = {len: g.len, runs: g.runs, from: g.a, to: g.b}; } });
+    return {steps, geoms, setup};
+  }
+  if (msg.op === "tick") {
+    if (msg.nmea) session.feed(msg.nmea, msg.t);
+    const before = new Set(Object.keys(session.marked));
+    const screen = session.screen(msg.t);
+    const marks = Object.keys(session.marked).filter(k => !before.has(k)).map(k => {
+      const [si, pi] = k.split(".").map(Number);
+      return {key: k, step: si, target: session.steps[si].pts[pi][1], measured: session.marked[k].at};
+    });
+    return {screen, marks};
+  }
+  if (msg.op === "record") {
+    const r = session.record(msg.t), f = session.frame;
+    return Object.assign(r, {frame: f ? {measured: f.measured, expected: f.expected, diff: f.diff, ok: f.ok, headingDeg: f.headingDeg} : null});
+  }
+  if (msg.op === "next") { session.next(); return {step: session.index}; }
+  throw new Error("unknown op " + msg.op);
+}
+
+const rl = readline.createInterface({input: process.stdin});
+rl.on("line", line => {
+  let out;
+  try { out = handle(JSON.parse(line)); } catch (e) { out = {error: String(e && e.stack || e)}; }
+  process.stdout.write(JSON.stringify(out) + "\n");
+});
