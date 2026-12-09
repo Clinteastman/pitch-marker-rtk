@@ -15,6 +15,7 @@ from .geo import Origin, rotate
 from .protocol import FLAG_RTCM_RECENT, FLAG_UART_ALIVE, Status
 
 MODES = ("fixed", "float", "lose-fix", "dropouts", "realistic")
+FIX_RANK = (nmea.NO_FIX, nmea.GPS, nmea.DGPS, nmea.RTK_FLOAT, nmea.RTK_FIXED)   # worst to best
 
 # Typical one-sigma horizontal error for each fix quality, metres.
 SIGMA = {nmea.NO_FIX: 0.0, nmea.GPS: 1.5, nmea.DGPS: 0.5, nmea.RTK_FLOAT: 0.25, nmea.RTK_FIXED: 0.01}
@@ -123,7 +124,7 @@ class Rover:
         self.last_t = t
         q = self.quality_at(t, now)
         if self.forced and now < self.forced[1]:
-            q = min(q, self.forced[0])
+            q = min(q, self.forced[0], key=FIX_RANK.index)
         self.quality = q
 
         if hasattr(self.path, "advance"):   # a walker that steers itself (pmsim.walker)

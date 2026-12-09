@@ -32,6 +32,16 @@ def test_rover_force_holds_the_fix_down_then_lets_go():
     assert rover.step(1.2, now=101.2)[1].fix == nmea.RTK_FIXED
 
 
+def test_rover_force_goes_by_how_good_the_fix_is_not_the_nmea_number():
+    # RTK float is 5 and fixed is 4 in NMEA, but float is the worse of the two
+    rover = Rover(paths.line(), mode="fixed", seed=1, mtu=0)
+    rover.force(nmea.RTK_FLOAT, 1.0, now=100.0)
+    assert rover.step(0.5, now=100.5)[1].fix == nmea.RTK_FLOAT
+    rover = Rover(paths.line(), mode="float", seed=1, mtu=0)
+    rover.force(nmea.RTK_FIXED, 1.0, now=100.0)
+    assert rover.step(0.5, now=100.5)[1].fix == nmea.RTK_FLOAT
+
+
 def test_caster_drop_now_and_stall():
     async def go():
         caster = FakeCaster(mounts=["TEST"])
