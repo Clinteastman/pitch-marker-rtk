@@ -61,6 +61,12 @@ class Rover:
         self.last_t = None
         self.quality = nmea.NO_FIX
         self.last_fix = None
+        self.forced = None         # (quality, until monotonic): a fault run holding the fix down
+
+    def force(self, quality, seconds, now=None):
+        """Hold the fix at `quality` (or worse) for a while, whatever the mode: a fix lost mid-dash."""
+        now = time.monotonic() if now is None else now
+        self.forced = (quality, now + seconds)
 
     # ---- corrections in ----
 
@@ -116,6 +122,8 @@ class Rover:
         dt = 0.1 if self.last_t is None else max(t - self.last_t, 1e-3)
         self.last_t = t
         q = self.quality_at(t, now)
+        if self.forced and now < self.forced[1]:
+            q = min(q, self.forced[0])
         self.quality = q
 
         if hasattr(self.path, "advance"):   # a walker that steers itself (pmsim.walker)

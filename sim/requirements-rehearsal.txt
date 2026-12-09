@@ -1,0 +1,4 @@
+# Only for the dress rehearsal (python -m pmsim rehearse, docs/dress-rehearsal.md):
+# drives a real browser. It uses the Chrome already on the PC (channel "chrome"),
+# so no browser download is needed.
+playwright>=1.45

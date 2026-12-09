@@ -401,6 +401,26 @@
       return r;
     }
 
+    /* Where the job is, for the page to keep on the phone: if the page reloads mid-job (phones reload
+       pages they put to sleep) resume() picks it up at the same step, with the pegs already in, and
+       on a line from where the paint stopped, so nothing is skipped or painted twice. */
+    progress() {
+      let along = null;
+      if (this.steps[this.index].kind === "line" && (this.phase === "mark" || this.phase === "back"))
+        along = this.resumeAt != null ? this.resumeAt : this.painting ? this.paintAlong : this.peak;
+      return {index: this.index, marked: this.marked, along};
+    }
+    resume(p) {
+      this.index = Math.max(0, Math.min(this.steps.length - 1, p.index | 0));
+      this.enterStep();
+      this.marked = Object.assign({}, p.marked || {});
+      // mid-line: carry on from where the paint stopped. The person is stood about there (the screen
+      // went blank), so the usual BACK UP check takes them back if they rolled on past planned paint.
+      if (p.along != null && isFinite(p.along) && this.steps[this.index].kind === "line") {
+        this.phase = "mark"; this.resumeAt = p.along; this.peak = p.along;
+      }
+    }
+
     enterStep() { this.liftNeeded = false; this.wheelAsked = false; this.phase = "approach"; this.painting = false; this.paintAlong = null; this.resumeAt = null; this.peak = null; }
     next() { if (this.index < this.steps.length - 1) { this.index++; this.enterStep(); } }
     prev() { if (this.index > 0) { this.index--; this.enterStep(); } }

@@ -11,6 +11,8 @@ What is here:
 - **Corrections check** (`python -m pmsim ntrip`). Connects to a real RTK2go mountpoint and reports which RTCM messages arrive and how often.
 - **Browser check** (`web/browser-check.html`). Shows whether a web page can reach the caster. Short answer: no. See [architecture.md](../docs/architecture.md).
 - **Fake receiver and fake caster** (`python -m pmsim receiver`, `python -m pmsim caster`). A fake LG290P on a TCP port and a fake NTRIP caster (v1 and v2), for testing the rover firmware on a PC. See [firmware/README.md](../firmware/README.md).
+- **Dress rehearsal** (`python -m pmsim rehearse`, or `.
+ehearse.ps1`). Every real software part chained together: the fake LG290P carried by the simulated walker, the firmware core built for the PC with its own NTRIP client, and the pitch page in a real phone-sized Chrome, marking a whole pitch with faults set off mid-line. See [docs/dress-rehearsal.md](../docs/dress-rehearsal.md).
 
 ## Set up (Windows, once)
 
@@ -194,6 +196,8 @@ The page will also be served by the rover's ESP32 over the phone's hotspot (`htt
 - The WebSocket address is the page's own host plus `/rover`. The Menu has a box to type another one (saved on the phone).
 - It works on plain http. **Keeping the screen on:** the Wake Lock API needs https, so on `http://rover.local` the page falls back to a tiny muted video playing in a loop. That trick is untested on a real phone. If the screen still goes off, set the phone's Auto-Lock to Never.
 - Bluetooth is optional (Chrome on Android or a PC, over https or localhost only). iPhone Safari uses the WebSocket.
+- **The link comes back by itself.** If the WebSocket drops (the hotspot blinks, the rover restarts) the page tries again every 2 s with no tap; until then it says LINK LOST, and LIFT NOW if the wheel was down.
+- **A reload carries on.** The page keeps the job on the phone (`pitchRtkJob`: the step, the pegs already in, and on a line where the paint stopped). If the page reloads within 2 hours (phones reload pages they put to sleep), it reconnects by itself and picks up at the same step, backing you up if you rolled on past planned paint. Finishing the pitch, or Redo setup, clears it. Beeps need one tap after a reload (a browser rule); the painted trail on the moving map starts afresh.
 
 ### Run a whole pitch with no browser
 
@@ -280,6 +284,8 @@ To move into his app, `web/guidance.js` would go in as it is: `new PitchGuidance
 
 With `--path walk` the WebSocket carries two extra things, never on Bluetooth and not in the protocol: the page sends its screen as a JSON text frame (`{"screen": {...}}`), and the walker sends button presses back (`{"walker": "next", "step": 9}`). The page only sends them when the simulator box in the Menu is ticked (it is ticked by itself only on localhost), so the real rover never sees them.
 
+When the real firmware serves the page (the dress rehearsal) it ignores these extras, so they go on a socket of their own: open the page with `?sim=ws://HOST:PORT/sim` in its address and run `python -m pmsim receiver --path walk --sim-port PORT`.
+
 ### Tests for this part
 
 `tests/js/guidance.test.js` (run by pytest with Node, or `node --test tests/js/guidance.test.js`) covers the layout, the two-peg frame at several headings, the width warning, left and right, dashes both ways, the cue wording, tipping without flicker, paint only on a fresh RTK fix, BACK UP (including the two cases Codex found), heading from movement, the wheel offset, and auto marking pegs. `tests/test_guidance_js.py` checks the page's maths against the rover's. `tests/test_markrun.py` marks the whole pitch in fixed, lose-fix, realistic and wheel-offset runs, and placed on a map (exact, a metre out, and a metre out then snapped to a corner), and fails if paint is ever called without a fix, a dash is missed, the error grows or the dash ends drift (flipping the left and right sign makes it fail at once). `tests/test_scoring_walker.py` checks the scoring and the walker on their own.
@@ -302,6 +308,8 @@ With `--path walk` the WebSocket carries two extra things, never on Bluetooth an
 
 They cover NMEA checksums and lat/lon formatting, the paths, the geo maths, RTCM framing and CRC, the Status record, the fix modes, and an end-to-end WebSocket run (connect, take fake corrections, forward them in chunks, check the rover counted every frame and refused an oversize write). No Bluetooth or internet needed.
 
+`tests/test_rehearsal.py` covers the dress rehearsal's parts (the fault hooks, the walker's side channel, the Wi-Fi relay) and, when Playwright (`requirements-rehearsal.txt`), Chrome and the firmware host build are there, the page in a real browser getting its link back by itself and carrying on after a reload. Without them that one test is skipped.
+
 ## Files
 
 | Path | What |
@@ -317,4 +325,6 @@ They cover NMEA checksums and lat/lon formatting, the paths, the geo maths, RTCM
 | `pmsim/ntrip.py` | NTRIP client and sourcetable |
 | `pmsim/receiver.py` | fake LG290P on TCP, for the firmware's PC build |
 | `pmsim/caster.py` | fake NTRIP caster, v1 and v2, with logins and dropped streams |
+| `pmsim/rehearsal.py`, `rehearse.ps1` | the dress rehearsal: everything chained together, faults, scoring ([docs](../docs/dress-rehearsal.md)) |
+| `requirements-rehearsal.txt` | Playwright, only for the dress rehearsal |
 | `web/` | test page and browser check page |

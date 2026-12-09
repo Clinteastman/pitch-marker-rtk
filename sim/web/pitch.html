@@ -145,7 +145,9 @@ const NMEA_CH = "7aa4c24e-0001-468a-ae24-e8dd6aa3ac72";
 const RTCM_CH = "7aa4c24e-0002-468a-ae24-e8dd6aa3ac72";
 const STATUS_CH = "7aa4c24e-0003-468a-ae24-e8dd6aa3ac72";
 const FIX_TEXT = {0: "No position", 1: "GPS only", 2: "DGPS", 4: "RTK FIXED", 5: "RTK float"};
-const SAVE_KEY = "pitchRtkSetup", WHEEL_KEY = "pitchRtkWheel", WS_KEY = "pitchRtkWs";
+const SAVE_KEY = "pitchRtkSetup", WHEEL_KEY = "pitchRtkWheel", WS_KEY = "pitchRtkWs", JOB_KEY = "pitchRtkJob";
+const LINKED_KEY = "pitchRtkLinked";   // sessionStorage: this tab was on the rover's WebSocket, so a reload reconnects
+const RESUME_MS = 2 * 3600 * 1000;     // a job saved this recently is picked up again when the page loads
 const AHEAD_M = 12;          // the map shows about this far ahead of the wheel
 const $ = id => document.getElementById(id);
 const G = window.PitchGuidance, PL = window.PitchLayout;
@@ -244,7 +246,7 @@ function record() {
   update();
 }
 $("btRecord").onclick = record;
-$("btRedo").onclick = () => { session.resetSetup(); note(""); update(); };
+$("btRedo").onclick = () => { session.resetSetup(); store.set(JOB_KEY, null); note(""); update(); };
 $("btSaved").onclick = () => {
   const s = store.get(SAVE_KEY);
   if (!s) { note("No saved setup on this phone."); return; }
@@ -258,7 +260,19 @@ function openMenu(on) { $("menu").classList.toggle("open", on); if (!on) update(
 $("btMenu").onclick = () => openMenu(true);
 $("btClose").onclick = () => openMenu(false);
 
-/* ---- simulator only: the walker asks for buttons, and gets the screen ---- */
+/* ---- simulator only: the walker asks for buttons, and gets the screen ----
+   Against pmsim's rover these ride on the rover WebSocket. When the real firmware serves the page
+   (the dress rehearsal, docs/dress-rehearsal.md) it ignores them, so the page's address carries
+   ?sim=ws://HOST:PORT/sim and they go on a socket of their own to the fake receiver's walker. */
+const simUrl = new URLSearchParams(location.search).get("sim");
+let simWs = null;
+function simConnect() {
+  if (!simUrl || simWs || !$("simWalker").checked) return;
+  try { simWs = new WebSocket(simUrl); } catch (e) { simWs = null; return; }
+  simWs.onopen = () => update();
+  simWs.onmessage = e => { if (typeof e.data === "string") simMessage(e.data); };
+  simWs.onclose = () => { simWs = null; setTimeout(simConnect, 1000); };
+}
 function simMessage(text) {
   let m; try { m = JSON.parse(text); } catch (e) { return; }
   if (!$("simWalker").checked || !m.walker) return;
@@ -267,8 +281,12 @@ function simMessage(text) {
   if (m.walker === "next" && (m.step == null || m.step === session.index)) { session.next(); update(); }
 }
 function sendScreen(sc) {
-  if ($("simWalker").checked && wsLink && wsLink.readyState === 1) wsLink.send(JSON.stringify({screen: sc}));
+  if (!$("simWalker").checked) return;
+  const to = simUrl ? simWs : wsLink;
+  if (to && to.readyState === 1) to.send(JSON.stringify({screen: sc}));
 }
+$("simWalker").onchange = simConnect;
+simConnect();
 
 /* ---- sound and buzz at the moments that matter; the audio needs a tap to start (Connect) ---- */
 let audio = null;
@@ -386,7 +404,30 @@ function update() {
   } else msg = "Not set up yet: " + session.recorded.length + " of 2 pegs recorded.";
   $("setupMsg").innerHTML = msg;
   $("btSaved").style.display = store.get(SAVE_KEY) ? "" : "none";
+  if (sc.mode === "done") { if (store.get(JOB_KEY)) store.set(JOB_KEY, null); }
+  else if (session.frame && now() - jobSaved >= 1000) saveJob();
   want();
+}
+
+/* ---- keep the job on the phone, so a reload (phones reload pages they put to sleep) carries on
+   at the same step, with the same setup, pegs already in and the line from where the paint stopped ---- */
+let jobSaved = 0;
+function saveJob() {
+  if (!session.frame || (last && last.mode === "done")) return;
+  jobSaved = now();
+  const f = session.frame;
+  store.set(JOB_KEY, Object.assign(session.progress(), {at: Date.now(), size, frame: f.placed ? {placed: f.placed} : {pegs: f.pegs}}));
+}
+addEventListener("pagehide", saveJob);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveJob(); });
+function resumeJob() {
+  const job = store.get(JOB_KEY);
+  if (!job || !job.frame || !(Date.now() - job.at < RESUME_MS)) return false;
+  size = Object.assign({}, PL.UNION, job.size); for (const k of ["len", "wid", "goal"]) $(k).value = size[k];
+  newSession(false); session.useFrame(job.frame); session.resume(job);
+  const sc = session.screen(now());
+  note("Carried on where the job was: " + (sc.title || "") + ".");
+  return true;
 }
 
 /* ---- the map: heading-up, the wheel near the bottom, about 12 m ahead ---- */
@@ -717,23 +758,57 @@ function newLink(close) {
 function linkDown(me, text) { if (link !== me) return; link = null; writeRtcm = null; wsLink = null; session.reader.pos = null; linkText(text); update(); }
 function handleStatus(dv) { if (dv.byteLength >= 14) { const m = dv.getUint16(10, true); mtu = m === 0 ? 4096 : m; } }
 
-$("btWs").onclick = () => {
-  startAudio(); keepAwake();
+/* The WebSocket comes back by itself: a dropped link (the hotspot blinks, the rover restarts) is
+   tried again every 2 s, with no tap needed while walking. Until it is back the screen says LINK LOST,
+   and LIFT NOW if the wheel was down. A reload of the page reconnects the same way.
+   A link can also die without closing (Wi-Fi gone, nothing said): the rover sends ten positions a
+   second, so a socket silent for WS_SILENT_MS, or not open within WS_OPEN_MS, is given up and tried again. */
+const WS_SILENT_MS = 3000, WS_OPEN_MS = 5000;
+let wsWanted = false, wsRetry = 0;
+function connectWs() {
+  clearTimeout(wsRetry);
   let ws;
-  try { ws = new WebSocket($("wsUrl").value.trim()); } catch (e) { linkText("Bad address: " + e.message); return; }
+  try { ws = new WebSocket($("wsUrl").value.trim()); } catch (e) { linkText("Bad address: " + e.message); wsWanted = false; return; }
+  wsWanted = true;
   const me = newLink(() => ws.close());
+  me.ws = ws; me.heard = now();
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => { if (link !== me) return; wsLink = ws; wasLinked = true; linkText("Connected to " + $("wsUrl").value.trim() + "."); writeRtcm = async b => ws.send(b); openMenu(false); };
+  ws.onopen = () => {
+    if (link !== me) return;
+    me.heard = now();
+    const first = !wasLinked;
+    wsLink = ws; wasLinked = true; writeRtcm = async b => ws.send(b);
+    try { sessionStorage.setItem(LINKED_KEY, "1"); } catch (e) {}
+    linkText("Connected to " + $("wsUrl").value.trim() + ".");
+    if (first) openMenu(false);   // a link coming back by itself leaves the menu as it is
+  };
   ws.onmessage = e => {
     if (link !== me) return;
+    me.heard = now();
     if (typeof e.data !== "string") return handleStatus(new DataView(e.data));
     if (e.data[0] === "{") return simMessage(e.data);   // simulator only
     onText(e.data);
   };
-  ws.onclose = () => linkDown(me, "Connection closed.");
-  ws.onerror = () => { if (link === me) linkText("Could not connect. Is the phone on the rover's hotspot, and the address right?"); };
+  ws.onclose = () => wsLost(me, wasLinked ? "Connection lost. Trying again..." : "Could not connect. Is the phone on the rover's hotspot, and the address right? Trying again...");
   update();
-};
+}
+function wsLost(me, text) {
+  if (link !== me) return;
+  linkDown(me, text);
+  if (wsWanted) wsRetry = setTimeout(() => { if (!link && wsWanted) connectWs(); }, 2000);
+}
+setInterval(() => {   // the watchdog for a link that died without closing
+  const me = link;
+  if (!me || !me.ws) return;
+  const open = me.ws.readyState === 1;
+  if ((open && now() - me.heard > WS_SILENT_MS) || (!open && now() - me.heard > WS_OPEN_MS)) {
+    const ws = me.ws;
+    ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+    try { ws.close(); } catch (e) {}
+    wsLost(me, open ? "Rover silent. Trying again..." : "No answer from the rover. Trying again...");
+  }
+}, 500);
+$("btWs").onclick = () => { startAudio(); keepAwake(); connectWs(); };
 
 /* Bluetooth is optional: Chrome on Android or a PC, over https or localhost */
 $("btBle").onclick = async () => {
@@ -741,6 +816,8 @@ $("btBle").onclick = async () => {
   if (!navigator.bluetooth) { linkText("No Web Bluetooth here. Use Connect (WebSocket) instead."); return; }
   try {
     const dev = await navigator.bluetooth.requestDevice({filters: [{services: [SERVICE]}]});
+    wsWanted = false; clearTimeout(wsRetry);
+    try { sessionStorage.removeItem(LINKED_KEY); } catch (e) {}
     const me = newLink(() => { if (dev.gatt.connected) dev.gatt.disconnect(); });
     dev.addEventListener("gattserverdisconnected", () => linkDown(me, "Bluetooth disconnected."));
     const svc = await (await dev.gatt.connect()).getPrimaryService(SERVICE);
@@ -779,6 +856,9 @@ $("btCorr").onclick = () => {
   };
   corrWs.onclose = () => { corrWs = null; queue.length = 0; $("btCorr").textContent = "Start corrections"; };
 };
+resumeJob();
+// reloaded in a tab that was connected: connect again (sound and the wake lock wait for a tap)
+try { if (sessionStorage.getItem(LINKED_KEY)) { keepAwake(); connectWs(); } } catch (e) {}
 update();
 </script>
 </body>

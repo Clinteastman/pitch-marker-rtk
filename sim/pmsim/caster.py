@@ -11,6 +11,8 @@ It answers like a real caster:
 
 The RTCM is fake (valid framing and CRC, random content) at about 1.4 KB/s.
 --drop-after cuts every stream after that many seconds, to test reconnecting.
+A test can also cut the streams now (drop_now) or hold the data back for a
+while with the connection left open (stall), as a caster that hangs would.
 """
 
 import asyncio
@@ -39,6 +41,16 @@ class FakeCaster:
         self.bad_requests = 0
         self.gga_lines = 0
         self.bytes_sent = 0
+        self.kicks = 0           # drop_now() count: streams started before the last one end
+        self.stall_until = 0.0   # monotonic time: no data until then, the connection left open
+
+    def drop_now(self):
+        """Cut every stream that is running now (new ones are served as usual)."""
+        self.kicks += 1
+
+    def stall(self, seconds):
+        """Send nothing for `seconds`, keeping every connection open."""
+        self.stall_until = time.monotonic() + seconds
 
     def sourcetable(self):
         rows = [f"STR;{m};Fake;RTCM 3.2;1005(10),1077(1),1087(1),1097(1),1127(1),1230(30);2;GPS+GLO+GAL+BDS;"
@@ -128,11 +140,18 @@ class FakeCaster:
         upstream = asyncio.create_task(read_upstream())
         start = time.monotonic()
         second = 0
+        kicks = self.kicks
         try:
             while not upstream.done():
                 if self.drop_after and time.monotonic() - start >= self.drop_after:
                     self._record(mount, version, f"dropped after {self.drop_after:g} s")
                     return
+                if self.kicks != kicks:
+                    self._record(mount, version, "dropped by the test")
+                    return
+                if time.monotonic() < self.stall_until:
+                    await asyncio.sleep(0.2)
+                    continue
                 data = rtcm.fake_epoch(second)
                 second += 1
                 if v2:

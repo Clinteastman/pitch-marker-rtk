@@ -1,4 +1,4 @@
-"""Command line: python -m pmsim rover | mark | ntrip | sourcetable | receiver | caster
+"""Command line: python -m pmsim rover | mark | ntrip | sourcetable | receiver | caster | rehearse
 
 Run from the sim/ folder. See sim/README.md.
 """
@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import caster, ntrip, paths, receiver, rtcm
+from . import caster, ntrip, paths, receiver, rehearsal, rtcm
 from .engine import MODES, Rover
 from .geo import Origin
 from .hub import Hub
@@ -187,6 +187,7 @@ def main(argv=None):
 
     receiver.add_cli(sub)
     caster.add_cli(sub)
+    rehearsal.add_cli(sub)
 
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
