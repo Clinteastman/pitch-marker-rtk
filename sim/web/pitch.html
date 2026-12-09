@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PitchRTK pitch marking</title>
+<style>
+  :root{--bg:#f4f6f2;--card:#fff;--ink:#14210f;--mute:#566150;--line:#d5dccf;--accent:#155f2c;--warn:#b3261e}
+  @media (prefers-color-scheme:dark){:root{--bg:#0f150d;--card:#1a2217;--ink:#eef3ea;--mute:#a8b4a1;--line:#2f3a2a;--accent:#7bd88f;--warn:#ff8a80}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,Roboto,sans-serif}
+  main{max-width:560px;margin:0 auto;padding:8px 12px 40px}
+  header{display:flex;align-items:center;gap:8px}
+  h1{font-size:18px;margin:4px 0;flex:1}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0}
+  button{font:inherit;min-height:44px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:6px 12px;font-weight:600;margin:2px}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button:disabled{opacity:.45}
+  input{font:inherit;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+  input[type=number]{width:5.2em}
+  .fix{font-weight:800;padding:4px 10px;border-radius:8px;font-size:14px;white-space:nowrap}
+  .q0{background:#555;color:#fff}.q1,.q2{background:#b3261e;color:#fff}.q5{background:#e0a100;color:#000}.q4{background:#1d8a3a;color:#fff}
+  .say{font-size:30px;font-weight:800;text-align:center;padding:10px 6px;border-radius:10px;margin:6px 0;line-height:1.15}
+  .say.paint{background:#1d8a3a;color:#fff}
+  .say.grey{background:#777;color:#eee}
+  .say small{display:block;font-size:15px;font-weight:700;letter-spacing:.06em;opacity:.9}
+  .row{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+  .mute{color:var(--mute);font-size:14px;margin:4px 0}
+  .warn{color:var(--warn);font-weight:700}
+  .tag{color:var(--mute);font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+  h2{font-size:19px;margin:2px 0}
+  svg{display:block;width:100%;height:auto;background:#2f7d3a;border-radius:10px;touch-action:manipulation}
+  label.chk{display:flex;gap:8px;align-items:center;font-size:14px;min-height:36px}
+  details summary{cursor:pointer;font-weight:700;min-height:32px}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Pitch marking</h1><span class="fix q0" id="fix">Not connected</span></header>
+
+<section class="card" id="linkCard">
+  <details id="linkBox" open>
+    <summary>Rover link</summary>
+    <div class="row"><button id="btWs" class="primary">Connect WebSocket</button><button id="btBle">Connect Bluetooth</button></div>
+    <input id="wsUrl" aria-label="WebSocket address" style="width:100%">
+    <div class="row"><button id="btCorr">Start corrections</button>
+      <label class="chk"><input type="checkbox" id="auto"> Auto: press buttons for the simulated walker</label></div>
+    <p class="mute" id="link">Not connected.</p>
+  </details>
+</section>
+
+<section class="card" id="setupCard">
+  <div class="tag">Setup</div>
+  <h2 id="setupTitle">Tie the pitch to the ground</h2>
+  <div class="row">
+    <label>Length <input type="number" id="len" step="0.5"></label>
+    <label>Width <input type="number" id="wid" step="0.5"></label>
+    <label>In-goal <input type="number" id="goal" step="0.5"></label>
+  </div>
+  <p class="mute">Stand the rover on peg A (left end of the first try line), press Record, then do the same on peg C (right end).</p>
+  <div class="row"><button id="btRecord" class="primary">Record peg A</button><button id="btSaved">Use saved setup</button><button id="btRedo">Redo setup</button></div>
+  <p id="setupMsg" class="mute"></p>
+</section>
+
+<section class="card" id="guideCard">
+  <div class="tag" id="stepTag">-</div>
+  <h2 id="stepTitle">-</h2>
+  <div class="say grey" id="say">-</div>
+  <p class="mute" id="detail"></p>
+  <div class="row"><button id="btPrev">Back</button><button id="btPeg">Peg here</button><button id="btNext" class="primary">Next</button>
+    <button id="btZoom">Near me</button><button id="btSetup">Setup</button></div>
+  <svg id="map" viewBox="0 0 100 100" role="img" aria-label="Pitch diagram with your position"></svg>
+  <p class="mute">White: plan. Yellow: this step. Red: where paint was called for. Blue dot: you.</p>
+</section>
+</main>
+<script src="pitch-layout.js"></script>
+<script src="guidance.js"></script>
+<script>
+"use strict";
+const SERVICE = "7aa4c24e-0000-468a-ae24-e8dd6aa3ac72";
+const NMEA_CH = "7aa4c24e-0001-468a-ae24-e8dd6aa3ac72";
+const RTCM_CH = "7aa4c24e-0002-468a-ae24-e8dd6aa3ac72";
+const STATUS_CH = "7aa4c24e-0003-468a-ae24-e8dd6aa3ac72";
+const FIX_TEXT = {0: "No position", 1: "GPS only", 2: "DGPS", 4: "RTK FIXED", 5: "RTK float"};
+const SAVE_KEY = "pitchRtkSetup";
+const $ = id => document.getElementById(id);
+const G = window.PitchGuidance, PL = window.PitchLayout;
+$("wsUrl").value = (location.protocol === "https:" ? "wss://" : "ws://") + (location.host || "localhost:8765") + "/rover";
+
+/* ---- the job: pitch size, steps and the guidance session ---- */
+let size = Object.assign({}, PL.UNION), session = null, zoom = false, last = null, showSetup = false;
+function newSession(keepFrame) {
+  const frame = keepFrame && session && session.frame ? {pegs: session.frame.pegs} : null;
+  session = new G.Session({steps: PL.rugbyUnion(size), setup: PL.defaultSetup(size), auto: $("auto").checked, frame});
+}
+for (const k of ["len", "wid", "goal"]) {
+  $(k).value = size[k];
+  $(k).onchange = () => { const v = parseFloat($(k).value); if (v > 0) size[k] = v; newSession(false); render(); };
+}
+$("auto").onchange = () => { session.auto = $("auto").checked; };
+newSession(false);
+const saved = () => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { return null; } };
+
+/* ---- buttons ---- */
+const now = () => Date.now();
+const esc = t => String(t).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"})[c]);
+let note = "";
+function record() {
+  const r = session.record(now());
+  note = r.msg;
+  if (session.frame) {
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify({size, pegs: session.frame.pegs})); } catch (e) {}
+  }
+  render();
+}
+$("btRecord").onclick = record;
+$("btRedo").onclick = () => { session.resetSetup(); note = ""; render(); };
+$("btSaved").onclick = () => {
+  const s = saved();
+  if (!s) { note = "No saved setup on this phone."; return render(); }
+  size = s.size; for (const k of ["len", "wid", "goal"]) $(k).value = size[k];
+  newSession(false); session.useFrame({pegs: s.pegs}); note = "Using the saved setup."; render();
+};
+$("btSetup").onclick = () => { showSetup = !showSetup; render(); };
+$("btNext").onclick = () => { session.next(); render(); };
+$("btPrev").onclick = () => { session.prev(); render(); };
+$("btPeg").onclick = () => { note = session.markPeg(now()).msg; render(); };
+$("btZoom").onclick = () => { zoom = !zoom; $("btZoom").textContent = zoom ? "Whole pitch" : "Near me"; draw(); };
+
+/* ---- simulator only: the walker asks for buttons, and gets the screen ---- */
+function simMessage(text) {
+  let m; try { m = JSON.parse(text); } catch (e) { return; }
+  if (!$("auto").checked || !m.walker) return;
+  if (m.walker === "record" && !session.frame) record();
+  if (m.walker === "next") { session.next(); render(); }
+}
+function sendScreen(sc) { if (wsLink && wsLink.readyState === 1) wsLink.send(JSON.stringify({screen: sc})); }
+
+/* ---- every new position: work out the screen and draw it ---- */
+function onText(text) { session.feed(text, now()); render(); }
+setInterval(() => {   // grey out at once if the rover goes quiet
+  const p = session.reader.pos;
+  if (p && now() - p.t > G.STALE_MS) render();
+}, 250);
+
+function render() {
+  const sc = last = session.screen(now());
+  sendScreen(sc);
+  const q = session.reader.pos && sc.fresh ? sc.q : 0;
+  $("fix").textContent = link ? (FIX_TEXT[q] || "Quality " + q) : "Not connected";
+  $("fix").className = "fix q" + q;
+  const setup = sc.mode === "setup";
+  $("setupCard").style.display = setup || showSetup || !session.frame.ok ? "" : "none";
+  $("btRecord").textContent = "Record peg " + (setup ? sc.setupName : session.setup[0].name);
+  let msg = note;
+  if (session.frame) {
+    const f = session.frame;
+    msg = "Pegs " + f.measured.toFixed(3) + " m apart, plan says " + f.expected.toFixed(3) + " m (" + (f.diff >= 0 ? "+" : "") + (f.diff * 100).toFixed(1) + " cm).";
+    if (!f.ok) msg = "<span class='warn'>Check the pegs: more than " + G.SETUP_TOL * 100 + " cm out. " + msg + " Redo the setup, or check the width.</span>";
+  }
+  $("setupMsg").innerHTML = msg;
+  $("btSaved").style.display = saved() ? "" : "none";
+
+  $("stepTag").textContent = setup ? "Setup" : "Step " + (sc.step + 1) + " of " + sc.steps + " · " + (sc.kind === "line" ? "Painting" : sc.kind === "peg" ? "Pegs" : "");
+  $("stepTitle").textContent = setup ? "Record peg " + sc.setupName : sc.title;
+  const paintWord = sc.mode === "line" && sc.phase !== "approach" ? (sc.paint ? "PAINT ON" : "PAINT OFF") : "";
+  $("say").innerHTML = (paintWord ? "<small>" + paintWord + "</small>" : "") + esc(sc.say);
+  $("say").className = "say " + (sc.paint ? "paint" : !sc.ok ? "grey" : "");
+  let d = "";
+  if (sc.mode === "line" && sc.along != null) {
+    d = sc.along.toFixed(2) + " m along, " + sc.len.toFixed(2) + " m line.";
+    if (sc.phase === "mark" && sc.nextChange != null && sc.ok) d += " Paint " + (sc.paint ? "OFF" : "ON") + " in " + sc.nextChange.toFixed(1) + " m.";
+  } else if (sc.mode === "peg" && sc.left != null) d = sc.left + " peg" + (sc.left > 1 ? "s" : "") + " to go in this step.";
+  if (session.frame && !session.frame.ok) d += " Setup pegs did not match the plan.";
+  $("detail").textContent = d;
+  $("btPeg").style.display = sc.kind === "peg" && !setup ? "" : "none";
+  $("btPrev").style.display = $("btNext").style.display = setup ? "none" : "";
+  $("btSetup").textContent = session.frame ? "Setup " + (session.frame.diff >= 0 ? "+" : "") + (session.frame.diff * 100).toFixed(1) + " cm" : "Setup";
+  draw();
+}
+
+/* ---- pitch diagram: pitch metres, y up ---- */
+function draw() {
+  const sc = last, svg = $("map"), s = size, steps = session.steps;
+  let vb = [-14, -16, s.wid + 28, s.len + 2 * s.goal + 12];
+  const me = sc && sc.pos;
+  if (zoom && me) vb = [me[0] - 6, me[1] - 8, 12, 16];
+  const [vx, vy, vw, vh] = vb, u = vw / 100;
+  const Y = y => 2 * vy + vh - y;   // flip: first try line at the bottom
+  svg.setAttribute("viewBox", vb.join(" "));
+  const el = [];
+  const pl = (pts, colour, w) => el.push(`<polyline points="${pts.map(p => p[0].toFixed(3) + "," + Y(p[1]).toFixed(3)).join(" ")}" fill="none" stroke="${colour}" stroke-width="${w * u}" stroke-linecap="round"/>`);
+  const dot = (p, r, fill) => el.push(`<circle cx="${p[0]}" cy="${Y(p[1])}" r="${r * u}" fill="${fill}" stroke="#000" stroke-width="${0.3 * u}"/>`);
+  steps.forEach((st, i) => {
+    if (st.kind !== "line") return;
+    const g = G.lineGeom(st), cur = sc && sc.step === i && sc.mode !== "setup";
+    for (const [a, b] of g.runs) pl([[g.a[0] + g.ux * a, g.a[1] + g.uy * a], [g.a[0] + g.ux * b, g.a[1] + g.uy * b]], cur ? "#ffd400" : "rgba(255,255,255,.55)", cur ? 1.4 : 0.8);
+  });
+  const trail = session.trail;   // paint called for, drawn as short strokes, broken between steps
+  let stroke = [];
+  for (let i = 0; i < trail.length; i++) {
+    const p = trail[i], prev = trail[i - 1];
+    if (prev && (prev[2] !== p[2] || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 0.5)) { if (stroke.length > 1) pl(stroke, "#e53935", 0.9); stroke = []; }
+    stroke.push(p);
+  }
+  if (stroke.length > 1) pl(stroke, "#e53935", 0.9);
+  steps.forEach((st, i) => (st.pts || []).forEach(([name, p], j) => {
+    const done = session.marked[i + "." + j];
+    dot(p, 0.7, done ? "#fff" : "rgba(255,255,255,.25)");
+  }));
+  for (const sp of session.setup) dot(sp.pt, 1.1, session.frame ? "#fff" : "#ffd400");
+  if (sc && sc.target) dot(sc.target, 1.0, "#ffd400");
+  if (sc && sc.mode === "line" && sc.start && sc.phase === "approach") dot(sc.start, 0.8, "#ffd400");
+  if (me) {
+    if (sc.target && sc.dist > 0.05) pl([me, sc.target], "#ffd400", 0.4);
+    dot(me, 1.3, sc.ok ? "#1e88e5" : "#9e9e9e");
+  }
+  svg.innerHTML = el.join("");
+}
+
+/* ---- transports, as in the test page (index.html): one rover link at a time ---- */
+let link = null, wsLink = null, writeRtcm = null, mtu = 23;
+function linkText(t) { $("link").textContent = t; }
+function newLink(close) {
+  if (link) { const old = link; link = null; old.close(); }
+  writeRtcm = null; wsLink = null; session.reader.buf = ""; session.reader.pos = null;
+  link = {close};
+  return link;
+}
+function linkDown(me, text) { if (link !== me) return; link = null; writeRtcm = null; wsLink = null; linkText(text); render(); }
+function handleStatus(dv) { if (dv.byteLength >= 14) { const m = dv.getUint16(10, true); mtu = m === 0 ? 4096 : m; } }
+
+$("btWs").onclick = () => {
+  const ws = new WebSocket($("wsUrl").value);
+  const me = newLink(() => ws.close());
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { if (link !== me) return; wsLink = ws; linkText("WebSocket connected."); writeRtcm = async b => ws.send(b); $("linkBox").open = false; render(); };
+  ws.onmessage = e => {
+    if (link !== me) return;
+    if (typeof e.data !== "string") return handleStatus(new DataView(e.data));
+    if (e.data[0] === "{") return simMessage(e.data);   // simulator only
+    onText(e.data);
+  };
+  ws.onclose = () => linkDown(me, "WebSocket closed.");
+  ws.onerror = () => { if (link === me) linkText("WebSocket error. Is the simulator running?"); };
+};
+
+$("btBle").onclick = async () => {
+  if (!navigator.bluetooth) { linkText("No Web Bluetooth here. Use Chrome on Android or a PC, over https or localhost."); return; }
+  try {
+    const dev = await navigator.bluetooth.requestDevice({filters: [{services: [SERVICE]}]});
+    const me = newLink(() => { if (dev.gatt.connected) dev.gatt.disconnect(); });
+    dev.addEventListener("gattserverdisconnected", () => linkDown(me, "Bluetooth disconnected."));
+    const svc = await (await dev.gatt.connect()).getPrimaryService(SERVICE);
+    const nm = await svc.getCharacteristic(NMEA_CH), st = await svc.getCharacteristic(STATUS_CH), rt = await svc.getCharacteristic(RTCM_CH);
+    const dec = new TextDecoder();
+    nm.addEventListener("characteristicvaluechanged", e => { if (link === me) onText(dec.decode(e.target.value)); });
+    st.addEventListener("characteristicvaluechanged", e => { if (link === me) handleStatus(e.target.value); });
+    await nm.startNotifications(); await st.startNotifications();
+    if (link !== me) return;
+    handleStatus(await st.readValue());
+    writeRtcm = b => rt.writeValueWithoutResponse(b);
+    linkText("Bluetooth connected to " + (dev.name || "rover") + "."); $("linkBox").open = false;
+  } catch (e) { linkText("Bluetooth: " + e.message); }
+};
+
+/* corrections from the simulator's /corrections feed, forwarded in MTU-3 writes, one at a time */
+let corrWs = null, queue = [], sending = false;
+async function pump() {
+  if (sending) return;
+  sending = true;
+  try { while (queue.length && writeRtcm) await writeRtcm(queue.shift()); } catch (e) { linkText("Corrections write failed: " + e.message); }
+  sending = false;
+}
+$("btCorr").onclick = () => {
+  if (corrWs) { corrWs.close(); return; }
+  corrWs = new WebSocket($("wsUrl").value.replace(/\/rover$/, "/corrections"));
+  corrWs.binaryType = "arraybuffer";
+  corrWs.onopen = () => { $("btCorr").textContent = "Stop corrections"; };
+  corrWs.onmessage = e => {
+    if (!writeRtcm) { queue.length = 0; return; }
+    if (queue.reduce((n, c) => n + c.byteLength, 0) > 4096) queue.length = 0;   // behind: newest only
+    const data = new Uint8Array(e.data), size = mtu - 3;
+    for (let i = 0; i < data.length; i += size) queue.push(data.slice(i, i + size));
+    pump();
+  };
+  corrWs.onclose = () => { corrWs = null; queue.length = 0; $("btCorr").textContent = "Start corrections"; };
+};
+render();
+</script>
+</body>
+</html>

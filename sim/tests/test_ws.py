@@ -1,6 +1,7 @@
 """End to end over the WebSocket transport: what a phone page would see."""
 
 import asyncio
+import json
 
 import aiohttp
 from aiohttp import web
@@ -53,6 +54,44 @@ def test_phone_page_flow():
             assert statuses and statuses[-1].rtcm_bytes > 3000 and statuses[-1].mtu == 185
             assert rover.parser.frames == 14 and rover.parser.bad_crc == 0
             assert hub.oversize == 1
+        finally:
+            task.cancel()
+            await runner.cleanup()
+
+    asyncio.run(go())
+
+
+def test_walker_takes_the_pitch_page_screen_and_asks_for_buttons():
+    """Simulator only: the pitch page sends its screen as JSON text, the walker answers with a button press."""
+    from pmsim.walker import Walker
+
+    async def go():
+        walker = Walker(start=(0.0, 0.0), seed=1)
+        rover = Rover(walker, mode="fixed", seed=1)
+        hub = Hub(rover, summary_every=999)
+        runner = web.AppRunner(make_app(hub))
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        task = asyncio.create_task(hub.run())
+        screen = {"mode": "setup", "ok": True, "q": 4, "step": 0, "setupIdx": 0, "setupPt": [0, 0], "paint": False}
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(f"http://127.0.0.1:{port}/pitch.html") as r:
+                    assert r.status == 200 and "guidance.js" in await r.text()
+                async with s.ws_connect(f"http://127.0.0.1:{port}/rover") as ws:
+                    await ws.send_str("not json")          # ignored, must not break anything
+                    got = None
+                    loop = asyncio.get_running_loop()
+                    end = loop.time() + 8
+                    while loop.time() < end and not got:
+                        await ws.send_str(json.dumps({"screen": screen}))
+                        msg = await asyncio.wait_for(ws.receive(), 2)
+                        if msg.type == aiohttp.WSMsgType.TEXT and msg.data.startswith("{"):
+                            got = msg.data
+            assert walker.screens
+            assert got == '{"walker": "record"}'
         finally:
             task.cancel()
             await runner.cleanup()
