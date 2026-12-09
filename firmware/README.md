@@ -65,7 +65,7 @@ cmake --build host/build
 host/build/pmcore_tests
 ```
 
-59 tests: NMEA framing and GGA, chunking, Status, RTCM3 framing and CRC, settings parsing (including that a new caster or hotspot clears the saved login), the NTRIP client (requests, replies, v2 chunked streams, backoff, drops, refusals, Wi-Fi loss and flapping, GGA upstream, and that logs never hold the login), and the web server (SHA-1, WebSocket frames, request parsing, the setup form and page, and the server over real sockets).
+60 tests: NMEA framing and GGA, chunking, Status, RTCM3 framing and CRC, settings parsing (including that a new caster or hotspot clears the saved login), the NTRIP client (requests, replies, v2 chunked streams, backoff, drops, refusals, Wi-Fi loss and flapping, GGA upstream, and that logs never hold the login), and the web server (SHA-1, WebSocket frames, request parsing, the setup form and page, and the server over real sockets).
 
 With the PC build in place, the simulator's tests (`cd ../sim`, then `.venv\Scripts\python -m pytest`) also run two end-to-end checks of it: one over the Bluetooth path, one over Wi-Fi.
 

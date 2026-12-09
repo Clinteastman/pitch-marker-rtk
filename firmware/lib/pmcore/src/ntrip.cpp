@@ -429,7 +429,9 @@ void NtripClient::loop(uint32_t now) {
       return;
     }
     if (reached(now, phaseStart_ + kHealthyMs)) backoff_.reset();
-    if (cfg_.sendGga && cfg_.ntripVersion == 1 && gga_ && reached(now, lastGga_ + kGgaEveryMs)) {
+    // Both versions: v2 sends the first position in the Ntrip-GGA header, then
+    // plain GGA lines on the connection like v1, so moving rovers stay served.
+    if (cfg_.sendGga && gga_ && reached(now, lastGga_ + kGgaEveryMs)) {
       std::string gga;
       if (gga_(gga)) link_.write(reinterpret_cast<const uint8_t*>(gga.data()), gga.size());
       lastGga_ = now;

@@ -113,7 +113,7 @@ class FakeCaster:
         await writer.drain()
 
         async def read_upstream():
-            # v1 clients may send GGA lines on the same connection.
+            # Clients (v1 and v2) may send GGA lines on the same connection.
             buf = b""
             while True:
                 data = await reader.read(1024)

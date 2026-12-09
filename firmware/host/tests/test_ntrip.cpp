@@ -348,6 +348,29 @@ TEST(client_gga_upstream) {
   CHECK_EQ(count, 4u);  // at connect, then every 10 s
 }
 
+TEST(client_gga_upstream_v2) {
+  Rig r;
+  r.gga = kGgaFixed;
+  r.link.script.push_back({true, "HTTP/1.1 200 OK\r\nNtrip-Version: Ntrip/2.0\r\n\r\n", false});
+  r.client.configure(caster(2, true), 0);
+  r.client.setNetworkUp(true, 0);
+  for (uint32_t t = 0; t <= 40000; t += 10) {
+    if (t % 1000 == 0) r.link.incoming += frames(1);
+    r.client.loop(t);
+  }
+  CHECK(r.client.state() == NtripState::Streaming);
+  CHECK_EQ(r.link.connects, 1);
+  // The first position goes in the request header, then one line every 10 s.
+  CHECK(r.link.requests.size() == 1 && r.link.requests[0].find("Ntrip-GGA: $GNGGA") != std::string::npos);
+  std::string after = r.link.written.substr(r.link.requests[0].size());
+  size_t count = 0, at = 0;
+  while ((at = after.find("$GNGGA", at)) != std::string::npos) {
+    count++;
+    at++;
+  }
+  CHECK(count >= 3u && count <= 4u);
+}
+
 TEST(client_wifi_drop_closes) {
   Rig r;
   r.link.script.push_back({true, "ICY 200 OK\r\n", false});
