@@ -479,3 +479,60 @@ test("placement check with a wheel offset uses the true course, in the pitch bei
   assert.ok(near(f.toPitch(at(0, 0, 90)), [0, 0], 0.003), JSON.stringify(f.toPitch(at(0, 0, 90))));
   assert.ok(near(f.toPitch(at(70, 100, 90)), [70, 100], 0.005));
 });
+
+/* every frame change must move what is kept in pitch metres into the new frame (Codex P2 on 6563379) */
+function rmcStill(courseDeg) { return rmc(courseDeg, 0.0); }
+
+test("new placement while stopped: heading and wheel follow the new frame (Codex P2)", () => {
+  const O50 = {lat: O.lat, lon: O.lon, alt: 50};
+  const s = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), wheelOffset: 0.3});
+  s.usePlacement({origin: O50, heading: 0});
+  let t = 0;
+  // walking east along pitch y = 10 to the antenna at (10, 10), then stopped, holding course east
+  for (let x = 8; x <= 10.001; x += 0.1) { s.feed(rmc(90, 1.0) + gga(at(x, 10, 0), 4), t); s.screen(t); t += 100; }
+  for (let i = 0; i < 5; i++) { s.feed(rmcStill(90) + gga(at(10, 10, 0), 4), t); s.screen(t); t += 100; }
+  assert.ok(Math.abs(s.screen(t - 100).heading - 90) < 0.5);
+  // the pitch turned 90 degrees in the editor and applied, machine still stopped
+  const pl = G.rotatePlacement(s.placement(), 90, [35, 50]);
+  s.usePlacement(pl);
+  const f = G.placeFrame(pl), ant = f.toPitch(at(10, 10, 0)), h = f.bearing(90);
+  assert.ok(Math.abs(s.heading - h) < 1e-6, s.heading + " vs " + h);   // worked out again at once
+  for (let i = 0; i < 5; i++) { s.feed(rmcStill(90) + gga(at(10, 10, 0), 4), t); t += 100; }
+  const sc = s.screen(t - 100);
+  const want = [ant[0] + 0.3 * Math.sin(h * Math.PI / 180), ant[1] + 0.3 * Math.cos(h * Math.PI / 180)];
+  assert.ok(near(sc.pos, want, 0.003), JSON.stringify(sc.pos) + " vs " + JSON.stringify(want));
+});
+
+test("every way the frame changes keeps the heading, the paint trail and the pegs in the right place", () => {
+  const O50 = {lat: O.lat, lon: O.lon, alt: 50};
+  // two-peg setup with an offset: the heading is known the moment the second peg goes in
+  const a = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), wheelOffset: 0.3});
+  setUpPushed(a, 0, 0, 0.3);
+  assert.ok(a.heading != null && Math.abs(a.heading - 90) < 1, a.heading);   // pushed along +x onto peg C
+  // paint and a peg in pitch metres, then the pitch is snapped 1 m: both stay on the same grass
+  const b = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), auto: true});
+  b.usePlacement(G.movePlacement({origin: O50, heading: 0}, 1.0, 0));
+  b.trail.push([5, 5, 3]);
+  b.marked["0.0"] = {at: [2, 3], err: 0.01};
+  const grassTrail = b.frame.toLL([5, 5]), grassPeg = b.frame.toLL([2, 3]);
+  let t = 0;
+  for (let i = 0; i < 5; i++) { b.feed(gga(at(0, 0, 0), 4), t); t += 100; }   // stood on real corner A
+  assert.ok(b.snapToNearest(t - 100).ok);
+  assert.ok(near(b.frame.toPitch(grassTrail), b.trail[0], 1e-6));
+  assert.ok(near(b.frame.toPitch(grassPeg), b.marked["0.0"].at, 1e-6));
+  assert.equal(b.trail[0][2], 3);
+  // a saved setup used again: the heading comes from the course, not a stale one
+  const c = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup()});
+  for (let x = 0; x < 2; x += 0.1) { c.feed(gga(at(x, 0, 30), 4), t); t += 100; }   // walking along pitch x
+  c.useFrame({placed: {origin: O50, heading: 30}});
+  assert.ok(Math.abs(c.heading - 90) < 1, c.heading);
+  assert.equal(c.anchor, null);
+  // a new session for a new pitch size keeps the direction of travel
+  const d = new G.Session({steps: L.rugbyUnion({wid: 68}), setup: L.defaultSetup({wid: 68}), frame: {placed: c.placement()}});
+  assert.equal(d.heading, null);
+  d.carryFrom(c);
+  assert.ok(Math.abs(d.heading - c.heading) < 1e-9);
+  // Redo setup: no frame, no heading
+  c.resetSetup();
+  assert.equal(c.heading, null);
+});

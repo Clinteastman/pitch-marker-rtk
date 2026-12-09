@@ -158,8 +158,10 @@ $("wheel").value = store.get(WHEEL_KEY) || 0;
 let size = Object.assign({}, PL.UNION), session = null, last = null, geoms = [], lineSteps = [];
 function newSession(keepFrame) {
   const frame = keepFrame && session && session.frame ? (session.frame.placed ? {placed: session.frame.placed} : {pegs: session.frame.pegs}) : null;
+  const old = session;
   session = new G.Session({steps: PL.rugbyUnion(size), setup: PL.defaultSetup(size), auto: $("auto").checked,
                            wheelOffset: wheelOffset(), frame});
+  if (old) session.carryFrom(old);   // keep the direction of travel, or the wheel offset is lost until you move
   geoms = session.steps.map(st => st.kind === "line" ? G.lineGeom(st) : null);
   lineSteps = session.steps.map((st, i) => i).filter(i => geoms[i]);
 }

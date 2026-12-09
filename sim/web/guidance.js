@@ -271,7 +271,7 @@
 
     /* record the setup peg the rover is stood on now */
     record(now) {
-      if (this.frame) { this.recorded = []; this.frame = null; }   // start the setup again: back to setup mode
+      if (this.frame) { this.recorded = []; this.setFrame(null); }   // start the setup again: back to setup mode
       if (!this.fixed(now)) return {ok: false, msg: "Wait for RTK fix"};
       const r = this.recent.slice(-RECORD_SAMPLES);
       if (r.length < RECORD_SAMPLES / 2) return {ok: false, msg: "Hold still on the peg"};
@@ -286,8 +286,9 @@
       }
       this.recorded.push(mean);
       if (this.recorded.length === 2) {
-        this.frame = makeFrame(this.recorded[0], this.recorded[1], this.setup[0].pt, this.setup[1].pt);
-        this.frame.pegs = this.recorded.slice();
+        const f = makeFrame(this.recorded[0], this.recorded[1], this.setup[0].pt, this.setup[1].pt);
+        f.pegs = this.recorded.slice();
+        this.setFrame(f);
       }
       return {ok: true, msg: "Recorded " + this.setup[this.recorded.length - 1].name};
     }
@@ -296,13 +297,37 @@
     useFrame(saved) {
       if (saved.placed) { this.usePlacement(saved.placed); return; }
       this.recorded = saved.pegs.slice(0, 2);
-      this.frame = makeFrame(this.recorded[0], this.recorded[1], this.setup[0].pt, this.setup[1].pt);
-      this.frame.pegs = this.recorded.slice();
+      const f = makeFrame(this.recorded[0], this.recorded[1], this.setup[0].pt, this.setup[1].pt);
+      f.pegs = this.recorded.slice();
+      this.setFrame(f);
     }
-    resetSetup() { this.recorded = []; this.frame = null; }
+    resetSetup() { this.recorded = []; this.setFrame(null); }
+
+    /* Every change of frame (pegs recorded, saved setup, placed, nudged, snapped) comes through here.
+       Anything kept in pitch metres was in the old frame, so it is carried over through lat/lon (paint
+       already on the grass, pegs already in) or worked out again (the heading, from the true course),
+       or started afresh (the anchor for heading from fixes, and progress along the current line). */
+    setFrame(f) {
+      const old = this.frame;
+      this.frame = f;
+      if (old && f) {
+        const move = q => f.toPitch(old.toLL(q));
+        this.trail = this.trail.map(t => { const q = move(t); return [q[0], q[1], t[2]]; });
+        for (const k of Object.keys(this.marked)) this.marked[k].at = move(this.marked[k].at);
+      }
+      this.heading = f && this.course != null ? f.bearing(this.course) : null;
+      this.anchor = null;
+      this.enterStep();
+    }
+    /* carry what is known about the machine over from an earlier session (the page makes a new one
+       when the pitch size changes): its direction of travel, so the wheel offset is not lost */
+    carryFrom(other) {
+      this.course = other.course; this.courseAnchor = other.courseAnchor;
+      if (this.frame) this.heading = this.course != null ? this.frame.bearing(this.course) : null;
+    }
 
     /* set the pitch up from a placement (map, or saved) instead of two pegs */
-    usePlacement(pl) { this.recorded = []; this.frame = placeFrame(pl); }
+    usePlacement(pl) { this.recorded = []; this.setFrame(placeFrame(pl)); }
     placement() { return this.frame ? placementOf(this.frame) : null; }
 
     /* the wheel in pitch metres of any frame, say a placement still being edited. The direction comes
