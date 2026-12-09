@@ -30,8 +30,10 @@ class RoverCore {
   // forwarded, so two streams never interleave mid-frame on the UART.
   bool onRtcm(const uint8_t* data, size_t len, bool fromWifi, uint32_t nowMs);
 
-  // NMEA text waiting for the phone.
+  // NMEA text waiting for the phone: one queue for Bluetooth, one for the
+  // WebSocket, so either can be used, or both at once.
   Chunker& outbox() { return outbox_; }
+  Chunker& webOutbox() { return webOutbox_; }
 
   // The latest GGA with a position, for casters that want it. False if none or stale.
   bool latestGga(std::string& out, uint32_t nowMs) const;
@@ -41,12 +43,15 @@ class RoverCore {
 
   const RtcmCounter& rtcm() const { return rtcm_; }
   uint32_t sentences() const { return sentences_; }
-  uint32_t droppedSentences() const { return framer_.dropped() + outbox_.droppedLines(); }
+  uint32_t droppedSentences() const {
+    return framer_.dropped() + outbox_.droppedLines() + webOutbox_.droppedLines();
+  }
   uint32_t bluetoothRtcmDropped() const { return btDropped_; }
 
  private:
   NmeaFramer framer_;
   Chunker outbox_;
+  Chunker webOutbox_;
   RtcmCounter rtcm_;
   GgaInfo gga_;
   bool haveGga_ = false;

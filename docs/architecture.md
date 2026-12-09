@@ -21,7 +21,7 @@
 
 - Dual-band GNSS receiver giving an RTK fix at **10 Hz or faster**. 1 Hz is too slow for steering at walking pace (you move about 1.3 m between readings).
 - Antenna mounted **low and rigid, directly above the paint nozzle**. A tall pole adds error when the marker tilts: on a 1 m pole, a 5 degree lean puts the line about 9 cm off.
-- Bluetooth link to the phone (ESP32 bridge, or a receiver board with Bluetooth built in).
+- Link to the phone: Bluetooth, or Wi-Fi over the phone's hotspot (ESP32 bridge, or a receiver board with Bluetooth built in).
 - Battery (USB power bank).
 
 ### Phone app
@@ -33,7 +33,7 @@
 
 ### Rover to phone link
 
-The Bluetooth contract (service, characteristics, NMEA out, RTCM in, packet sizes) is in [ble-protocol.md](ble-protocol.md). A simulator in [`sim/`](../sim/) follows it, so the app can be built and tested before any hardware is bought. Notes on what Ian's current app would need to change are in [phone-app-notes.md](phone-app-notes.md).
+The Bluetooth contract (service, characteristics, NMEA out, RTCM in, packet sizes) is in [ble-protocol.md](ble-protocol.md). With option A the rover is also on the phone's hotspot, so it serves the phone page and the live position over Wi-Fi as well, which works on an iPhone (no Web Bluetooth there): see [wifi-protocol.md](wifi-protocol.md). A simulator in [`sim/`](../sim/) follows it, so the app can be built and tested before any hardware is bought. Notes on what Ian's current app would need to change are in [phone-app-notes.md](phone-app-notes.md).
 
 ## Getting corrections to the rover: the browser problem
 
@@ -61,6 +61,8 @@ So something other than the web page has to talk NTRIP. The options:
 | D. Native app wrapper | Wrap Ian's page in a small Android app (for example Capacitor) that can open raw TCP | No server | Leaves "just open a web page" behind; app store or side-loading |
 
 **Recommendation: option A, the ESP32 fetches its own corrections over the phone's hotspot.** It needs no server and nothing for the club to maintain, it removes the hardest part of the Bluetooth link (RTCM writes and packet sizes), and the ESP32-S3 in the Stage 1 kit already has Wi-Fi. Keep option B as the fallback if hotspots prove unreliable in testing. The Corrections characteristic stays in the protocol so either way works, and the simulator already exercises it. Option A firmware is in [`firmware/`](../firmware/): on 9 December 2026 it was proven on a PC against the simulator and in one 100 s live run against RTK2go, but not yet on real hardware.
+
+Since the rover is on the hotspot anyway, it also serves the phone page itself at `http://rover.local/` and sends the live position over a WebSocket, so the whole thing stays local and works on an iPhone. Bluetooth stays, so both can be tested. Setting it up needs no Bluetooth either: with no hotspot saved, the rover starts its own setup network with a setup page. The catch is that a page on a local device is plain `http://`, which means no offline install and no Screen Wake Lock, and the hotspot must stay on. Details and workarounds in [wifi-protocol.md](wifi-protocol.md).
 
 What still needs proving with hardware: that a phone's hotspot and Chrome with Bluetooth can run together for an hour without dropping, and the battery cost.
 

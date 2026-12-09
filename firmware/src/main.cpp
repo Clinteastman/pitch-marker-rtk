@@ -3,18 +3,23 @@
 //   LG290P --UART NMEA--> ESP32 --BLE notify--> phone          (docs/ble-protocol.md)
 //   LG290P <--UART RTCM-- ESP32 <--NTRIP over the phone's Wi-Fi hotspot-- caster
 //                         ESP32 <--BLE write (Corrections)-- phone   (relay fallback)
+//                         ESP32 <--HTTP + WebSocket /rover-- phone browser over the hotspot
+//                                                            (docs/wifi-protocol.md)
 //
 // All the parsing and decisions live in lib/pmcore, which is also built and
 // tested on a PC. This file only wires it to the radio, the UART and flash.
 //
 // Tasks:
-//   loop()      UART in, NMEA notifications out, Status once a second, Wi-Fi
+//   loop()      UART in, NMEA notifications out, Status once a second, saving settings
 //   ntripTask   the NTRIP client (its connect can block for seconds)
+//   webTask     Wi-Fi (hotspot, setup network, mDNS) and the web server
 //   NimBLE host callbacks for writes to Corrections and Settings
 // One mutex (coreLock) guards RoverCore and every RTCM write to the UART, so
-// corrections from two places never interleave mid-chunk.
+// corrections from three places never interleave mid-chunk.
 
 #include <Arduino.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <WiFi.h>
@@ -32,7 +37,10 @@
 #include "ntrip.h"
 #include "rover_core.h"
 #include "settings.h"
+#include "setup_page.h"
 #include "status.h"
+#include "web_assets.h"  // generated before each build by tools/pio_embed_web.py
+#include "web_server.h"
 
 // ---- wiring (change to match the board) ----
 #ifndef GNSS_RX_PIN
@@ -70,6 +78,12 @@ static std::atomic<uint16_t> phoneConn{BLE_HS_CONN_HANDLE_NONE};
 // Bluetooth: in the Status record 0 means "no limit" (WebSocket only).
 static constexpr uint16_t kDefaultMtu = 23;
 static std::atomic<uint16_t> phoneMtu{kDefaultMtu};
+
+static char deviceName[16];   // PitchRTK-XXXX, from the MAC
+static char setupSsid[24];    // PitchRTK-setup-XXXX
+static constexpr const char* kHostname = "rover";  // rover.local
+static std::atomic<bool> wifiRestart{false};
+static std::atomic<bool> setupApOn{false};
 
 static std::atomic<uint8_t> ntripState{0};
 static std::atomic<uint8_t> ntripResult{0};
@@ -123,23 +137,108 @@ static void saveSettings(const pm::Settings& s) {
 
 // ---- Wi-Fi ----
 
-static void startWifi(const pm::Settings& s) {
-  WiFi.disconnect(true);
-  if (!s.wifiReady()) {
-    WiFi.mode(WIFI_OFF);
-    Serial.println("Wi-Fi: not set");
-    return;
-  }
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  // Modem sleep must stay on while Bluetooth runs (the radio is shared).
-  WiFi.setSleep(true);
-  WiFi.begin(s.ssid.c_str(), s.wifiPass.empty() ? nullptr : s.wifiPass.c_str());
-  Serial.printf("Wi-Fi: joining \"%s\"\n", s.ssid.c_str());  // never the password
-}
+// Joins the phone's hotspot. If no hotspot is set, or it cannot be joined
+// within a minute, the rover also starts its own open setup network with a
+// setup page at http://192.168.4.1/setup (docs/wifi-protocol.md).
+class WifiManager {
+ public:
+  static constexpr uint32_t kGiveUpMs = 60000;     // then the setup network comes on
+  static constexpr uint32_t kSetupStaysMs = 60000;  // after joining, so the setup page shows the address
+  static constexpr uint32_t kGraceMs = 20000;      // a join attempt is never cut shorter than this
+  static constexpr uint32_t kRetryMs = 10000;
 
-static pm::WifiState wifiState() {
-  if (!active.wifiReady()) return pm::WifiState::NotSet;
+  void start(const pm::Settings& s, uint32_t now) {
+    s_ = s;
+    WiFi.persistent(false);  // the settings live in our own NVS namespace
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false);
+    tries_ = false;
+    joinStarted_ = now;
+    if (!s_.wifiReady()) {
+      Serial.println("Wi-Fi: no hotspot set");
+      startSetup();
+      return;
+    }
+    WiFi.mode(setup_ ? WIFI_AP_STA : WIFI_STA);
+    // Modem sleep must stay on while Bluetooth runs (the radio is shared).
+    WiFi.setSleep(true);
+    join(now);
+  }
+
+  void loop(uint32_t now) {
+    if (setup_) dns_.processNextRequest();
+    bool up = WiFi.status() == WL_CONNECTED;
+    if (up && !wasUp_) {
+      upSince_ = now;
+      Serial.printf("Wi-Fi: joined, rover page at http://%s/ or http://%s.local/\n",
+                    WiFi.localIP().toString().c_str(), kHostname);
+    }
+    if (!up && wasUp_) {
+      joinStarted_ = now;  // lost the hotspot: give it another minute
+      Serial.println("Wi-Fi: lost the hotspot");
+    }
+    wasUp_ = up;
+    if (!s_.wifiReady()) return;
+    if (up) {
+      if (setup_ && now - upSince_ > kSetupStaysMs) stopSetup();
+      return;
+    }
+    if (!setup_ && now - joinStarted_ > kGiveUpMs) {
+      Serial.println("Wi-Fi: could not join the hotspot in 60 s");
+      startSetup();
+    }
+    if (!setup_) return;
+    // Looking for the hotspot means hopping channels, which can knock a phone
+    // off the setup network mid-form. So look only while nobody is on it, or
+    // just after new settings were saved.
+    bool someone = WiFi.softAPgetStationNum() > 0;
+    if (someone && tries_ && now - lastTry_ > kGraceMs) {
+      WiFi.setAutoReconnect(false);
+      WiFi.disconnect(false);
+      tries_ = false;
+    } else if (!someone && !tries_ && now - lastTry_ > kRetryMs) {
+      join(now);
+    }
+  }
+
+ private:
+  void join(uint32_t now) {
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(s_.ssid.c_str(), s_.wifiPass.empty() ? nullptr : s_.wifiPass.c_str());
+    Serial.printf("Wi-Fi: joining \"%s\"\n", s_.ssid.c_str());  // never the password
+    tries_ = true;
+    lastTry_ = now;
+  }
+
+  void startSetup() {
+    if (setup_) return;
+    const IPAddress ip(192, 168, 4, 1);
+    WiFi.mode(s_.wifiReady() ? WIFI_AP_STA : WIFI_AP);
+    WiFi.softAPConfig(ip, ip, IPAddress(255, 255, 255, 0));
+    WiFi.softAP(setupSsid);  // open, so any phone can join: see docs/wifi-protocol.md
+    dns_.start(53, "*", ip);  // every name points here, so phones show the setup page
+    setup_ = true;
+    setupApOn = true;
+    Serial.printf("Wi-Fi: setup network \"%s\" on, setup page http://192.168.4.1/setup\n", setupSsid);
+  }
+
+  void stopSetup() {
+    dns_.stop();
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+    setup_ = false;
+    setupApOn = false;
+    Serial.println("Wi-Fi: setup network off");
+  }
+
+  pm::Settings s_;
+  DNSServer dns_;
+  bool setup_ = false, tries_ = false, wasUp_ = false;
+  uint32_t joinStarted_ = 0, upSince_ = 0, lastTry_ = 0;
+};
+
+static pm::WifiState wifiState(bool wifiSet) {
+  if (!wifiSet) return pm::WifiState::NotSet;
   return WiFi.status() == WL_CONNECTED ? pm::WifiState::Connected : pm::WifiState::Connecting;
 }
 
@@ -253,15 +352,20 @@ class SettingsEvents : public NimBLECharacteristicCallbacks {
       Lock l(settingsLock);
       text = pm::describeSettings(editor.saved());  // secrets show as "set" or "unset"
     }
+    if (WiFi.status() == WL_CONNECTED) text += std::string("ip=") + WiFi.localIP().toString().c_str() + "\n";
     c->setValue(reinterpret_cast<const uint8_t*>(text.data()), text.size());
   }
 };
 
-static void startBle() {
+static void makeNames() {
   uint64_t mac = ESP.getEfuseMac();  // base MAC, low byte first
-  char name[16];
-  snprintf(name, sizeof(name), "PitchRTK-%02X%02X", static_cast<unsigned>((mac >> 32) & 0xFF),
-           static_cast<unsigned>((mac >> 40) & 0xFF));
+  unsigned a = static_cast<unsigned>((mac >> 32) & 0xFF), b = static_cast<unsigned>((mac >> 40) & 0xFF);
+  snprintf(deviceName, sizeof(deviceName), "PitchRTK-%02X%02X", a, b);
+  snprintf(setupSsid, sizeof(setupSsid), "PitchRTK-setup-%02X%02X", a, b);
+}
+
+static void startBle() {
+  const char* name = deviceName;
   NimBLEDevice::init(name);
   NimBLEDevice::setMTU(517);
   server = NimBLEDevice::createServer();
@@ -310,28 +414,151 @@ static void sendNmea() {
   }
 }
 
-static void sendStatus(bool force) {
-  static uint32_t last = 0;
-  static uint8_t lastFix = 0xFF;
-  uint32_t now = millis();
+static pm::StatusRecord currentStatus(uint32_t now) {
   pm::StatusRecord s;
   {
     Lock l(coreLock);
     core.fillStatus(s, now);
   }
+  bool wifiSet;
+  {
+    Lock l(settingsLock);  // loop() replaces active while the web task reads it
+    wifiSet = active.wifiReady();
+    s.ntripVersion = active.casterReady() ? active.ntripVersion : 0;
+  }
+  s.wifi = wifiState(wifiSet);
+  s.ntrip = static_cast<pm::NtripState>(ntripState.load());
+  s.ntripResult = static_cast<pm::NtripResult>(ntripResult.load());
+  s.ntripConnects = ntripConnects;
+  return s;
+}
+
+static void sendStatus(bool force) {
+  static uint32_t last = 0;
+  static uint8_t lastFix = 0xFF;
+  uint32_t now = millis();
+  pm::StatusRecord s = currentStatus(now);
   if (!force && now - last < 1000 && s.fix == lastFix) return;
   last = now;
   lastFix = s.fix;
   s.mtu = phoneMtu;
-  s.wifi = wifiState();
-  s.ntrip = static_cast<pm::NtripState>(ntripState.load());
-  s.ntripResult = static_cast<pm::NtripResult>(ntripResult.load());
-  s.ntripVersion = active.casterReady() ? active.ntripVersion : 0;
-  s.ntripConnects = ntripConnects;
   uint8_t packed[pm::kStatusSize];
   pm::packStatus(s, packed);
   statusChr->setValue(packed, sizeof(packed));
   if (phoneConn != BLE_HS_CONN_HANDLE_NONE) statusChr->notify(packed, sizeof(packed), phoneConn);
+}
+
+// ---- Wi-Fi and the web server ----
+
+static const pm::WebAsset* findAsset(const std::string& path) {
+  for (size_t i = 0; i < pm_web::kAssetCount; i++) {
+    if (path == pm_web::kAssets[i].path) return &pm_web::kAssets[i];
+  }
+  return nullptr;
+}
+
+static void webTask(void*) {
+  WifiManager wifi;
+  {
+    pm::Settings s;
+    {
+      Lock l(settingsLock);
+      s = active;
+    }
+    wifi.start(s, millis());
+  }
+  if (MDNS.begin(kHostname)) MDNS.addService("http", "tcp", 80);
+
+  pm::WebServer::Hooks h;
+  h.asset = findAsset;
+  h.rtcm = [](const uint8_t* d, size_t n) {
+    Lock l(coreLock);
+    if (core.onRtcm(d, n, false, millis())) gnss.write(d, n);
+  };
+  h.setupPage = [] {
+    pm::Settings s;
+    {
+      Lock l(settingsLock);
+      s = editor.saved();
+    }
+    return pm::setupPageHtml(s, {}, false);
+  };
+  h.setupPost = [](const std::map<std::string, std::string>& form) {
+    pm::SetupResult r;
+    {
+      Lock l(settingsLock);
+      r = pm::applySetupForm(editor.saved(), form);
+      if (r.ok) {
+        editor.reset(r.settings);  // loop() saves it and passes it on, as for "apply"
+        applyPending = true;
+      } else {
+        r.settings = editor.saved();
+      }
+    }
+    return pm::setupPageHtml(r.settings, r.messages, r.ok);
+  };
+  h.statusJson = [] {
+    pm::StatusRecord st = currentStatus(millis());
+    pm::WebStatus w;
+    w.wifi = st.wifi;
+    {
+      Lock l(settingsLock);
+      w.ssid = active.ssid;
+    }
+    if (WiFi.status() == WL_CONNECTED) w.ip = WiFi.localIP().toString().c_str();
+    w.hostname = std::string(kHostname) + ".local";
+    if (setupApOn) w.setupNetwork = setupSsid;
+    w.ntrip = st.ntrip;
+    w.ntripResult = st.ntripResult;
+    w.fix = st.fix;
+    w.sats = st.sats;
+    w.rtcmBytes = st.rtcmBytes;
+    return pm::statusJson(w);
+  };
+  h.log = [](const std::string& m) { Serial.println(m.c_str()); };
+  h.notFoundRedirect = [] { return setupApOn ? std::string("http://192.168.4.1/setup") : std::string(); };
+  pm::WebServer web(h);
+  uint32_t lastStatus = 0;
+  for (;;) {
+    uint32_t now = millis();
+    if (wifiRestart.exchange(false)) {
+      pm::Settings s;
+      {
+        Lock l(settingsLock);
+        s = active;
+      }
+      wifi.start(s, now);
+    }
+    wifi.loop(now);
+    if (web.port() == 0 && !web.begin(80)) {
+      vTaskDelay(pdMS_TO_TICKS(500));  // the network stack is not up yet
+      continue;
+    }
+    web.loop(now);
+
+    // NMEA: whole sentences, one text frame per pass, as the simulator sends.
+    std::string text;
+    {
+      Lock l(coreLock);
+      pm::Chunker& q = core.webOutbox();
+      if (q.pending() && web.roverClients()) {
+        text.resize(q.pending());
+        text.resize(q.take(reinterpret_cast<uint8_t*>(&text[0]), text.size()));
+      } else {
+        q.clear();  // nobody listening: old positions are no use later
+      }
+    }
+    if (!text.empty()) web.sendText(text);
+    if (web.roverClients() && now - lastStatus >= 1000) {
+      lastStatus = now;
+      pm::StatusRecord st = currentStatus(now);
+      st.mtu = 0;  // no packet limit on a WebSocket
+      uint8_t packed[pm::kStatusSize];
+      pm::packStatus(st, packed);
+      web.sendBinary(packed, sizeof(packed));
+    }
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
 }
 
 void setup() {
@@ -347,9 +574,11 @@ void setup() {
   Serial.printf("settings: Wi-Fi %s, caster %s\n", active.wifiReady() ? "set" : "not set",
                 active.casterReady() ? "set" : "not set");
 
+  makeNames();
   startBle();
-  startWifi(active);
+  WiFi.setHostname(kHostname);  // also how it shows in the phone's hotspot device list
   settingsGeneration++;
+  xTaskCreatePinnedToCore(webTask, "web", 10240, nullptr, 1, nullptr, 1);
   xTaskCreatePinnedToCore(ntripTask, "ntrip", 8192, nullptr, 1, nullptr, 1);
 }
 
@@ -382,7 +611,7 @@ void loop() {
       active = s;
     }
     settingsGeneration++;
-    if (wifiChanged) startWifi(s);
+    if (wifiChanged) wifiRestart = true;
     Serial.println("settings: saved");
     sendStatus(true);
   }

@@ -19,7 +19,7 @@ The firmware that follows this is in [`firmware/`](../firmware/).
 
 - Device name: `PitchRTK-` plus 4 hex digits from the chip's MAC, for example `PitchRTK-3F9A`. The simulator uses `PitchRTK-SIM`.
 - Advertise the service UUID below, so the app can filter on it in `navigator.bluetooth.requestDevice({filters: [{services: [SERVICE]}]})`.
-- No pairing or bonding. Anyone in range can connect. The rover does store the hotspot password and the caster login (see Settings), but it never sends them back out, so the worst a stranger in Bluetooth range can do is overwrite the settings. That is a nuisance, not a leak, and fine for a line marker.
+- No pairing or bonding. Anyone in range can connect. The rover does store the hotspot password and the caster login (see Settings), but it never sends them back out. A stranger in Bluetooth range could overwrite the settings, but could not get the login out: pointing the rover at a different caster clears the saved user and caster password unless they are sent again in the same change, so the rover never sends the saved email to someone else's caster. That is a nuisance, not a leak, and fine for a line marker.
 - One phone at a time.
 
 ## Service and characteristics
@@ -168,7 +168,7 @@ user=someone@example.com
 apply
 ```
 
-**Replies.** Every line gets a short notification: `ok <key>`, `ok apply`, or `err <key>: <reason>`, for example `err port: 1 to 65535`. A reply never contains a value, so a password can never come back out. Unknown keys get `err unknown key` and lines without `=` that are not a command get `err unknown command`, again without repeating what was sent. Lines over 200 bytes get `err line too long`.
+**Replies.** Every line gets a short notification: `ok <key>`, `ok apply`, or `err <key>: <reason>`, for example `err port: 1 to 65535`. Before `ok apply` there can be `note` lines: `note user cleared: the caster changed, send user again` when the caster changed without a new user, and `note pass cleared: the hotspot changed, send pass again` when the hotspot changed without a new password. A reply never contains a value, so a password can never come back out. Unknown keys get `err unknown key` and lines without `=` that are not a command get `err unknown command`, again without repeating what was sent. Lines over 200 bytes get `err line too long`.
 
 **Reading** gives the saved settings as the same `key=value` lines, except the secrets, which read `set` or `unset`:
 
@@ -182,19 +182,22 @@ user=set
 ntrippass=set
 ntrip=1
 gga=0
+ip=172.20.10.2
 ```
+
+The `ip=` line is only there while the rover is on the hotspot. It is the address of the rover's own page (see [wifi-protocol.md](wifi-protocol.md)).
 
 The firmware never logs, reads back or notifies the hotspot password, the caster user (email) or the caster password.
 
 **Being kind to the caster.** RTK2go bans addresses that send it requests it does not like, so the firmware checks every value before saving it and is careful about reconnecting: one connection at a time, never two tries within 5 s, failed tries wait 5 s doubling to 5 minutes, and a refusal (wrong login, unknown mountpoint) waits 2 minutes doubling to 30 minutes. A stream that ran for a minute or more resets the wait.
 
-## WebSocket version (no Bluetooth, for testing)
+## WebSocket version (no Bluetooth)
 
-The simulator also offers the same protocol over a WebSocket, so the app side can be tested without Bluetooth and on an iPhone. It is a test tool only. The real rover does not do this.
+The simulator also offers the same protocol over a WebSocket, so the app side can be tested without Bluetooth and on an iPhone. The real rover offers the same WebSocket on the phone's hotspot, at `ws://rover.local/rover`, and serves the page too: see [wifi-protocol.md](wifi-protocol.md).
 
 - URL: `ws://<pc address>:8765/rover`
 - Text frame from rover: one or more NMEA sentences, same as the Position characteristic.
-- Binary frame from rover: the 14-byte Status record.
+- Binary frame from rover: the Status record (14 bytes from the simulator, 20 bytes, version 2, from the rover). The MTU field is `0`: no limit.
 - Binary frame from phone: RTCM3 bytes, same as the Corrections characteristic. The simulator can enforce a fake MTU (`--mtu`) and will reject writes that are too big, to catch chunking bugs.
 
 ## Changes
@@ -202,4 +205,4 @@ The simulator also offers the same protocol over a WebSocket, so the app side ca
 | Version | Change |
 |--------:|--------|
 | 1 | First version |
-| 2 | Settings characteristic. Status grows to 20 bytes with Wi-Fi and NTRIP fields and flag bit 2. Corrections written over Bluetooth are not forwarded while Wi-Fi corrections are flowing. MTU reads 23, never 0, before the exchange |
+| 2 | Settings characteristic. Status grows to 20 bytes with Wi-Fi and NTRIP fields and flag bit 2. Corrections written over Bluetooth are not forwarded while Wi-Fi corrections are flowing. MTU reads 23, never 0, before the exchange. A new caster or hotspot clears the saved login unless it is sent again (`note` replies). Settings read adds `ip=`. The rover serves the page and the WebSocket itself ([wifi-protocol.md](wifi-protocol.md)) |

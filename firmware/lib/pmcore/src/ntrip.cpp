@@ -231,6 +231,7 @@ void NtripClient::setNetworkUp(bool up, uint32_t now) {
   } else {
     // Give DHCP and DNS a moment, but never cut a backoff short.
     nextAttempt_ = later(nextAttempt_, now + 1000);
+    if (attempted_) nextAttempt_ = later(nextAttempt_, lastAttempt_ + Backoff::kMinGapMs);
   }
 }
 

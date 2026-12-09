@@ -105,6 +105,25 @@ std::string describeSettings(const Settings& s) {
   return out;
 }
 
+std::vector<std::string> guardSecrets(const Settings& before, Settings& after, const SecretsGiven& given) {
+  std::vector<std::string> notes;
+  if (after.host != before.host) {
+    if (!given.user && !after.user.empty()) {
+      after.user.clear();
+      notes.push_back("user cleared: the caster changed, send user again");
+    }
+    if (!given.casterPass && after.casterPass != Settings().casterPass) {
+      after.casterPass = Settings().casterPass;
+      notes.push_back("ntrippass reset: the caster changed, send ntrippass again");
+    }
+  }
+  if (after.ssid != before.ssid && !given.wifiPass && !after.wifiPass.empty()) {
+    after.wifiPass.clear();
+    notes.push_back("pass cleared: the hotspot changed, send pass again");
+  }
+  return notes;
+}
+
 void SettingsEditor::feed(const uint8_t* data, size_t len) {
   for (size_t i = 0; i < len; i++) {
     char c = static_cast<char>(data[i]);
@@ -135,16 +154,21 @@ void SettingsEditor::handleLine(std::string line) {
   if (eq == std::string::npos) {
     std::string cmd = lower(line);
     if (cmd == "apply") {
+      std::vector<std::string> notes = guardSecrets(saved_, pending_, given_);
+      given_ = SecretsGiven();
       if (pending_ != saved_) {
         saved_ = pending_;
         applied_ = true;
       }
+      for (auto& n : notes) replies_.push_back("note " + n);
       replies_.push_back("ok apply");
     } else if (cmd == "cancel") {
       pending_ = saved_;
+      given_ = SecretsGiven();
       replies_.push_back("ok cancel");
     } else if (cmd == "forget") {
       pending_ = Settings();
+      given_ = SecretsGiven();
       replies_.push_back("ok forget");
     } else {
       replies_.push_back("err unknown command");
@@ -154,6 +178,9 @@ void SettingsEditor::handleLine(std::string line) {
   std::string key = lower(line.substr(0, eq));
   std::string why = setSetting(pending_, key, line.substr(eq + 1));
   if (why.empty()) {
+    if (key == "pass") given_.wifiPass = true;
+    if (key == "user") given_.user = true;
+    if (key == "ntrippass") given_.casterPass = true;
     replies_.push_back("ok " + key);
   } else if (why == "unknown key") {
     replies_.push_back("err unknown key");  // do not echo what was sent

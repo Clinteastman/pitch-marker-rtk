@@ -403,3 +403,32 @@ TEST(core_wifi_corrections_win) {
   CHECK(!(s.flags & kFlagRtcmFromWifi));
   CHECK_EQ(s.rtcmBytes, static_cast<uint32_t>(3 * f.size()));
 }
+
+TEST(client_wifi_flapping_keeps_min_gap) {
+  // Codex P2: Wi-Fi down and up just after a try must not give a try 1 s later.
+  Rig r;
+  for (int i = 0; i < 20; i++) r.link.script.push_back({true, "", false});
+  r.client.configure(caster(), 0);
+  r.client.setNetworkUp(true, 0);
+  r.run(0, 1000);
+  CHECK_EQ(r.link.connects, 1);  // at 1000
+  r.client.setNetworkUp(false, 1010);
+  r.client.setNetworkUp(true, 1020);
+  r.run(1020, 5990);
+  CHECK_EQ(r.link.connects, 1);
+  r.run(6000, 6100);
+  CHECK_EQ(r.link.connects, 2);
+  // Flapping every 100 ms for a minute: never two tries within 5 s.
+  uint32_t last = 6000;
+  int before = r.link.connects;
+  for (uint32_t t = 6100; t < 66100; t += 10) {
+    if (t % 100 == 0) r.client.setNetworkUp((t / 100) % 2 == 0, t);
+    int c = r.link.connects;
+    r.client.loop(t);
+    if (r.link.connects != c) {
+      CHECK(t - last >= 5000);
+      last = t;
+    }
+  }
+  CHECK(r.link.connects - before <= 12);
+}

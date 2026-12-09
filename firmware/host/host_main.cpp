@@ -5,6 +5,8 @@
 //   Bluetooth      -> a fake phone in this process that joins notifications of
 //                     MTU - 3 bytes back into sentences and checks every one
 //   Settings       -> fed through the real Settings line parser in 20-byte writes
+//   Wi-Fi page     -> with --http PORT, the real web server serves the phone page,
+//                     /rover (NMEA and Status out, RTCM in) and /setup, as the ESP32 does
 //
 // The user name can come from an environment variable (--user-env) so it never
 // sits on the command line. Nothing secret is ever printed.
@@ -50,7 +52,10 @@ static void setNonBlocking(sock_t s, bool on) {
 #include "ntrip.h"
 #include "rover_core.h"
 #include "settings.h"
+#include "setup_page.h"
 #include "status.h"
+#include "web_assets.h"  // generated from sim/web by tools/embed_web.py
+#include "web_server.h"
 
 using namespace pm;
 
@@ -215,7 +220,8 @@ void usage() {
       "  --seconds N            how long to run (default 60)\n"
       "  --mtu N                negotiated Bluetooth MTU for the fake phone (default 185)\n"
       "  --wifi-down A-B        pretend Wi-Fi is down from A to B seconds (repeatable)\n"
-      "  --summary-every N      seconds between progress lines (default 5)");
+      "  --summary-every N      seconds between progress lines (default 5)\n"
+      "  --http PORT            serve the phone page, /rover and /setup on this port");
 }
 
 struct Window {
@@ -237,6 +243,7 @@ int main(int argc, char** argv) {
   double seconds = 60, summaryEvery = 5;
   uint16_t mtu = 185;
   std::vector<Window> wifiDown;
+  uint16_t httpPort = 0;
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
     auto next = [&]() -> std::string {
@@ -258,6 +265,8 @@ int main(int argc, char** argv) {
       mtu = static_cast<uint16_t>(atoi(next().c_str()));
     } else if (a == "--summary-every") {
       summaryEvery = atof(next().c_str());
+    } else if (a == "--http") {
+      httpPort = static_cast<uint16_t>(atoi(next().c_str()));
     } else if (a == "--wifi-down") {
       std::string v = next();
       size_t d = v.find('-');
@@ -322,6 +331,63 @@ int main(int argc, char** argv) {
   uint8_t buf[4096];
   bool receiverClosed = false;
 
+  // The phone page over Wi-Fi, exactly as the ESP32 serves it.
+  uint32_t wsRtcm = 0, setupSaves = 0;
+  size_t webClientsMax = 0;
+  WebServer::Hooks hooks;
+  hooks.asset = [](const std::string& path) -> const WebAsset* {
+    for (size_t i = 0; i < pm_web::kAssetCount; i++) {
+      if (path == pm_web::kAssets[i].path) return &pm_web::kAssets[i];
+    }
+    return nullptr;
+  };
+  hooks.rtcm = [&](const uint8_t* d, size_t n) {
+    wsRtcm += static_cast<uint32_t>(n);
+    if (core.onRtcm(d, n, false, millisNow()) && !writeAll(uart, d, n)) uartWriteFails++;
+  };
+  hooks.setupPage = [&] { return setupPageHtml(settings, {}, false); };
+  hooks.setupPost = [&](const std::map<std::string, std::string>& form) {
+    SetupResult r = applySetupForm(settings, form);
+    if (r.ok) {
+      settings = r.settings;
+      setupSaves++;
+      ntrip.configure(settings, millisNow());
+      std::printf("[%6.1f s] setup page saved new settings\n", (millisNow() - start) / 1000.0);
+    }
+    return setupPageHtml(settings, r.messages, r.ok);
+  };
+  hooks.statusJson = [&] {
+    WebStatus ws;
+    ws.wifi = st.wifi;
+    ws.ssid = settings.ssid;
+    ws.ip = "127.0.0.1";
+    ws.hostname = "localhost";
+    ws.ntrip = st.ntrip;
+    ws.ntripResult = st.ntripResult;
+    ws.fix = st.fix;
+    ws.sats = st.sats;
+    ws.rtcmBytes = st.rtcmBytes;
+    return statusJson(ws);
+  };
+  hooks.log = [](const std::string& m) { std::printf("%s\n", m.c_str()); };
+  WebServer web(hooks);
+  if (httpPort) {
+    if (!web.begin(httpPort)) {
+      std::printf("could not listen on port %u\n", httpPort);
+      return 3;
+    }
+    std::printf("phone page: http://localhost:%u/ (setup: /setup)\n", web.port());
+  }
+  // NMEA for WebSocket clients: whole sentences in one text frame, as pmsim sends.
+  auto sendToWeb = [&]() {
+    Chunker& q = core.webOutbox();
+    if (!q.pending()) return;
+    std::string text(q.pending(), ' ');
+    size_t n = q.take(reinterpret_cast<uint8_t*>(&text[0]), text.size());
+    text.resize(n);
+    if (web.roverClients()) web.sendText(text);  // nobody listening: dropped, never queued
+  };
+
   // Bluetooth notifications to the fake phone.
   auto sendToPhone = [&]() {
     size_t max = notifyPayload(mtu);
@@ -358,6 +424,7 @@ int main(int argc, char** argv) {
       }
       core.onUart(buf, static_cast<size_t>(n), now);
       sendToPhone();  // drain as we go, as the ESP32 loop does
+      sendToWeb();
     }
     if (receiverClosed) {
       std::printf("fake receiver closed the UART link\n");
@@ -365,7 +432,10 @@ int main(int argc, char** argv) {
     }
 
     ntrip.loop(now);
-
+    if (httpPort) {
+      web.loop(now);
+      if (web.roverClients() > webClientsMax) webClientsMax = web.roverClients();
+    }
 
     // Status once a second.
     if (now - lastStatus >= 1000) {
@@ -384,6 +454,13 @@ int main(int argc, char** argv) {
         return 4;
       }
       statusSent++;
+      if (web.roverClients()) {
+        StatusRecord wsSt = st;
+        wsSt.mtu = 0;  // no Bluetooth limit on a WebSocket
+        uint8_t wsPacked[kStatusSize];
+        packStatus(wsSt, wsPacked);
+        web.sendBinary(wsPacked, sizeof(wsPacked));
+      }
     }
 
     if (now - lastSummary >= static_cast<uint32_t>(summaryEvery * 1000)) {
@@ -399,16 +476,19 @@ int main(int argc, char** argv) {
 
   double elapsed = (millisNow() - start) / 1000.0;
   ntrip.stop();
+  web.stop();
   CLOSESOCK(uart);
   std::printf(
       "\nRESULT {\"seconds\": %.1f, \"ntrip_bytes\": %u, \"ntrip_bytes_per_s\": %.0f, \"frames\": %u,"
       " \"bad_crc\": %u, \"skipped\": %u, \"connects\": %u, \"ntrip_state\": \"%s\", \"uart_write_fails\": %u,"
       " \"sentences\": %u, \"dropped_sentences\": %u, \"notifications\": %u, \"phone_lines\": %u,"
       " \"phone_bad_lines\": %u, \"phone_ggas\": %u, \"biggest_note\": %zu, \"note_limit\": %zu,"
-      " \"last_fix\": %u, \"status_sent\": %u}\n",
+      " \"last_fix\": %u, \"status_sent\": %u, \"web_clients_max\": %zu, \"ws_rtcm_bytes\": %u,"
+      " \"setup_saves\": %u, \"web_dropped_slow\": %u}\n",
       elapsed, wifiRtcm, wifiRtcm / (elapsed > 0 ? elapsed : 1), core.rtcm().frames(), core.rtcm().badCrc(),
       core.rtcm().skipped(), ntrip.connects(), ntripName(ntrip.state()), uartWriteFails, core.sentences(),
       core.droppedSentences(), phone.notifications, phone.lines, phone.badLines, phone.ggas, phone.biggest,
-      notifyPayload(mtu), phone.lastGga.quality, statusSent);
+      notifyPayload(mtu), phone.lastGga.quality, statusSent, webClientsMax, wsRtcm, setupSaves,
+      web.droppedSlowClients());
   return 0;
 }

@@ -129,3 +129,48 @@ TEST(settings_editor_cancel_forget_and_long_lines) {
   CHECK(e.takeApplied());
   CHECK(e.saved().ssid.empty());
 }
+
+TEST(settings_caster_change_clears_login) {
+  // Codex P1: a stranger must not be able to send the saved login to their own server.
+  Settings saved;
+  setSetting(saved, "host", "rtk2go.com");
+  setSetting(saved, "mount", "Dclt");
+  setSetting(saved, "user", kEmail);
+  setSetting(saved, "ntrippass", "secret-pw");
+  SettingsEditor e(saved);
+  feedText(e, "host=attacker.example\napply\n", 20);
+  auto r = e.takeReplies();
+  CHECK(e.takeApplied());
+  CHECK_STR(e.saved().host, "attacker.example");
+  CHECK(e.saved().user.empty());
+  CHECK_STR(e.saved().casterPass, "none");
+  CHECK(!e.saved().casterReady());  // so the client never connects with it
+  CHECK(mentions(r, "note user cleared"));
+  CHECK(!mentions(r, kEmail));
+  // Changing the mountpoint on the same caster keeps the login.
+  SettingsEditor same(saved);
+  feedText(same, "mount=Other\napply\n", 20);
+  CHECK_STR(same.saved().user, kEmail);
+  // Giving the login again with the new caster keeps it.
+  SettingsEditor again(saved);
+  feedText(again, "host=other.example\nuser=" + kEmail + "\napply\n", 20);
+  CHECK_STR(again.saved().user, kEmail);
+  CHECK_STR(again.saved().casterPass, "none");  // not given again: reset
+}
+
+TEST(settings_hotspot_change_clears_password) {
+  Settings saved;
+  setSetting(saved, "ssid", "MyHotspot");
+  setSetting(saved, "pass", kWifiPass);
+  SettingsEditor e(saved);
+  feedText(e, "ssid=EvilTwin\napply\n", 20);
+  CHECK(e.saved().wifiPass.empty());
+  CHECK(mentions(e.takeReplies(), "note pass cleared"));
+  SettingsEditor ok(saved);
+  feedText(ok, "ssid=NewPhone\npass=" + kWifiPass + "\napply\n", 20);
+  CHECK_STR(ok.saved().wifiPass, kWifiPass);
+  // The guard only looks at changes made since the last apply.
+  SettingsEditor two(saved);
+  feedText(two, "pass=" + kWifiPass + "\napply\nssid=Other\napply\n", 20);
+  CHECK(two.saved().wifiPass.empty());
+}

@@ -17,6 +17,7 @@ void RoverCore::onUart(const uint8_t* data, size_t len, uint32_t now) {
     size_t n = framer_.length();
     sentences_++;
     outbox_.push(line, n);
+    webOutbox_.push(line, n);
     GgaInfo g;
     if (parseGga(line, n, g)) {
       gga_ = g;

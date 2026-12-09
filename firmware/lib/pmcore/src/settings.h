@@ -38,6 +38,22 @@ std::string setSetting(Settings& s, const std::string& key, const std::string& v
 // "set" or "unset".
 std::string describeSettings(const Settings& s);
 
+// Which secrets came with a change, alongside the new values.
+struct SecretsGiven {
+  bool wifiPass = false;
+  bool user = false;
+  bool casterPass = false;
+};
+
+// Settings can be changed by anyone in Bluetooth range or on the setup page,
+// with no login. So a saved secret is only kept if it still goes to the same
+// place: if the caster host changes, the saved user and caster password are
+// cleared unless they were given again in the same change; if the hotspot name
+// changes, the saved hotspot password is cleared the same way. Otherwise a
+// stranger could point the rover at their own server and collect the login.
+// Changes `after` and returns notes for the phone (no values).
+std::vector<std::string> guardSecrets(const Settings& before, Settings& after, const SecretsGiven& given);
+
 class SettingsEditor {
  public:
   static constexpr size_t kMaxLine = 200;
@@ -56,7 +72,12 @@ class SettingsEditor {
   const Settings& saved() const { return saved_; }
   const Settings& pending() const { return pending_; }
   // Replace both copies, e.g. after loading from flash.
-  void reset(const Settings& s) { saved_ = pending_ = s; line_.clear(); overflow_ = false; }
+  void reset(const Settings& s) {
+    saved_ = pending_ = s;
+    line_.clear();
+    overflow_ = false;
+    given_ = SecretsGiven();
+  }
 
  private:
   void handleLine(std::string line);
@@ -66,6 +87,7 @@ class SettingsEditor {
   std::string line_;
   bool overflow_ = false;
   bool applied_ = false;
+  SecretsGiven given_;
   std::vector<std::string> replies_;
 };
 
