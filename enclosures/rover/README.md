@@ -73,6 +73,6 @@ openscad -D 'part="port_plug"' -o rover_port_plug.stl rover_enclosure.scad
 ## Known gaps
 
 - Board mounting holes are guessed at 3.5 mm in from each corner.
-- No phone holder yet (separate part).
+- The phone holder is a separate part, in [../phone-mount/](../phone-mount/).
 - No breather vent. If condensation turns out to be a problem, add a small vent plug.
 - Patch antennas work better with a metal ground plate underneath. If the antenna used needs one, stick a thin steel or aluminium disc inside the groove and the antenna on top of it.
