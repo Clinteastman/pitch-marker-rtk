@@ -1,94 +1,66 @@
-# Phone mount (sketch, rev 1)
+# Phone mount
 
-Holds the phone in portrait on the line marker's handlebar, tilted back towards the person walking behind, so they can see the live pitch map while they mark.
+The phone sits in a fixed mount on the line marker's handlebar, in portrait, tilted back towards the person walking behind, showing the live pitch map.
 
-![Assembly, seen from the person marking](images/assembly.png)
+We are not designing our own. Bike handlebar phone mounts are built for vibration and bumps, and the best ones have been printed thousands of times, so they are already proven. Below is a shortlist and one shop-bought fallback.
 
-**Status: sketch, not yet printed.** The handlebar size, the phone size and the viewing angle are placeholders. Measure them (list below), update the values marked `MEASURE` in [phone_mount.scad](phone_mount.scad), then print. The file checks that everything fits and stops with a message if it does not.
+**None of the files are copied into this repo.** All three designs use MakerWorld's Standard Digital File License, which allows printing for your own use but not sharing the files. So we only link to them. Download them from MakerWorld (a free account is needed).
 
-## How it works
+## Why the choice matters here
 
-- **Clamp:** two halves bolt round the handlebar tube with 2x M5 bolts. A strip of bike inner tube inside stops it turning or slipping. The tube size is a setting (`bar_d`), 15 to 40 mm.
-- **Tilt:** a hinge with 30 radial teeth on each side, locked with one M6 bolt and a printed knob. The teeth cannot slip over bumps the way a plain friction joint can. It sets the angle in 12 degree steps; turn the whole clamp on the bar for anything in between.
-- **Phone grip:** the phone lies on a back plate between two jaws that hold its top and bottom ends.
-  - Each jaw has a 45 degree wedge lip. As the jaws close, the wedges push the phone back onto the plate, so it cannot rattle and cannot tip forward out of the mount. Phones from 7 to 13 mm thick (with case) fit.
-  - The top jaw slides in a slot and locks with an M5 bolt and knob, so phones from 140 to 180 mm long fit.
-  - Small cheeks on the top jaw hold the phone's top corners, so it cannot slide out sideways. They are sized from the phone's width; reprint the top jaw (a small part) for a different phone, or turn them off (`side_cheeks = false`) for a mount that takes any width.
-- **Screen, buttons and charging port stay clear.** The lips only cover the very ends of the screen. The plate is narrower than the phone, so the side buttons are free. The bottom jaw has a 30 mm gap for the charging cable.
-- **No supports needed.** Every part is drawn in its print orientation.
+Ian's machine is a transfer-wheel marker: you stop painting by pushing the handlebar down to lift the front, and the front drops back on the grass each time. So the mount takes a knock every few metres. The mount must hold the phone with a screw-tightened jaw or a lock, not just friction, a spring or a band.
 
-| Side view | From the front of the machine |
-|---|---|
-| ![Side](images/assembly-side.png) | ![Back](images/assembly-back.png) |
+## Recommended: "Bike phone mount" by MIGo
 
-| Clamp top half (print orientation) | Hinge block | Cradle | Top jaw (print orientation) |
-|---|---|---|---|
-| ![Clamp](images/clamp-base.png) | ![Hinge block](images/hinge-block.png) | ![Cradle](images/cradle.png) | ![Top jaw](images/top-jaw.png) |
+https://makerworld.com/en/models/1430524
 
-## To measure before printing
+- **Proof:** 7.1k downloads, 5.2k prints, rated 4.9 from 150 reviews on its main profile (checked 9 December 2026). Reviewers say it "doesn't loosen or wobble", even with a large, heavy phone. The designer answers questions and adds new sizes on request. Last updated 1 August 2026, when a profile for phones in cases was added.
+- **Tube:** separate profiles for 22, 25, 29, 32, 35 and 39 mm bars (each ±1 mm). The designer has added sizes when asked.
+- **Phone:** 61 to 82 mm wide. There is a "Holder for phones with case" profile for thicker phones, and a "Short version" that leaves the side buttons easier to reach.
+- **How it holds the phone:** a portrait cradle. Two halves with side rails run the full length of the phone and have stops at the bottom corners. An M6 bolt with a printed knob pulls the halves together. So the phone cannot fall forward, cannot drop out of the bottom, and is clamped on both long sides.
+- **Material:** PETG or ASA for outdoor use (our rule for all outdoor parts). Supports are not stated; the print profile has 2 plates. Check in the slicer.
+- **Hardware:** 1x M6 x 70 bolt (hex head, it fits the knob), 1x M6 x 40 bolt, 2x M6 nuts, glue.
+- **Downsides:** the bar clamp is glued to the cradle, so the angle is fixed by where you turn the clamp on the bar. Max phone width 82 mm, so a big phone in a thick case may not fit (use the next option).
 
-1. **Handlebar**, where the mount will go:
-   - outside diameter, with callipers. Measure twice at right angles to check it is round. Oval or square tube needs a different clamp.
-   - which way the tube runs. The hinge tilts the phone about the tube's own line, so it suits a cross bar that runs side to side (see Known gaps).
-   - a clear straight length of at least 30 mm for the clamp, with no bends, welds or grip foam.
-   - free space above it, clear of your hands: the phone sits about 30 mm to one side of the clamp and stands up to about 190 mm above the tube.
-2. **Phone, in the case it will be used in:**
-   - length, width and thickness (`phone_h`, `phone_w`, `phone_t`)
-   - distance from the top end to the nearest side button (`button_from_top`), so the cheeks miss it
-   - that the charging port is in the middle of the bottom end, and that the cable plug is less than 30 mm wide
-3. **Viewing angle:**
-   - height of the mount above the ground
-   - eye height of the person marking
-   - how far in front of their eyes the mount is when they walk, measured flat along the ground
+## Alternative 1: "Bike Handlebar Phone Mount" by Nominal Cycling Gear
 
-   Tilt back from upright = atan((eye height - mount height) / distance). For example eyes at 1.6 m, mount at 1.0 m, 0.7 m in front: atan(0.6 / 0.7) = about 40 degrees. Put that in `view_tilt` to see it in the assembly view, and set the hinge to it on the machine. Try it in sunshine too: a few degrees either way can cut glare.
+https://makerworld.com/en/models/1951610
 
-## Make the STL files
+- **Proof:** 5.1k downloads, 3.3k prints, rated 4.9 from 154 reviews on its main profile. Reviewers say it "holds super" and is sturdy. Released 2 November 2025; the designer still replies to comments.
+- **Tube:** three versions, 22 to 26 mm, 29 to 32 mm and 33 to 36 mm. Optional TPU pads for the bar clamp.
+- **Phone:** 63 to 93 mm wide, the widest range here. Good for a big phone in a rugged case.
+- **How it holds the phone:** two jaws with hooked lips grip the phone's long sides, closed by a screw and knob. Optional TPU pads for the jaws.
+- **Material:** PETG or ASA. A reviewer mentions supports in the print profile, so expect some.
+- **Hardware:** 2x M4 x 20 screws and 2x M4 nuts.
+- **Downsides:** the jaws are short and grip the sides only, with no stop at the bottom, so it relies on jaw pressure against the downward knocks. One reviewer said a jaw pressed their phone's lock button: place the jaws clear of the buttons.
 
-Needs [OpenSCAD](https://openscad.org/) 2021.01 or later.
+## Alternative 2: "Cycle/Bike Phone Holder" by Dhruv (most printed, but not for us)
 
-```
-openscad -D 'part="clamp_base"'  -o clamp_base.stl  phone_mount.scad
-openscad -D 'part="clamp_cap"'   -o clamp_cap.stl   phone_mount.scad
-openscad -D 'part="hinge_block"' -o hinge_block.stl phone_mount.scad
-openscad -D 'part="cradle"'      -o cradle.stl      phone_mount.scad
-openscad -D 'part="top_jaw"'     -o top_jaw.stl     phone_mount.scad
-openscad -D 'part="hinge_knob"'  -o hinge_knob.stl  phone_mount.scad
-openscad -D 'part="jaw_knob"'    -o jaw_knob.stl    phone_mount.scad
-```
+https://makerworld.com/en/models/731905
 
-`part="assembly"` shows everything together on a stand-in bar with a stand-in phone. It is for checking fit only.
+- **Proof:** the most printed by far: 13.2k downloads, 9k prints, rated 4.6 from 405 reviews.
+- **Tube:** 21 to 23 mm only.
+- **Phone:** the standard version is small for modern phones in cases; a 1.5x scaled version takes Pro Max size phones and thick cases.
+- **How it holds the phone:** side grip, tightened by a printed thumb screw, on a ball joint.
+- **Why not:** reviewers say the phone slides unless rubber pads are added, and the ball joint cannot be tightened enough to be rigid. Not suited to a mount that is knocked every few metres. Listed only because it has the most prints.
 
-## Printing
+Not shortlisted: "Smart Grip" (a reviewer's phone was thrown off when a part cracked from vibration), "V2 Bike Phone Holder" by Dice (landscape only), gravity holders (the jaws open when the phone bounces up).
 
-- **PETG or ASA** for every part. PLA softens in summer sun.
-- No supports. Each part comes out of OpenSCAD already turned the right way up.
-- The clamp halves and the hinge block carry the load: use at least 4 walls and 40% infill.
-- The cradle plate is 213 mm long with the default phone range. That fits a 220 mm bed. For a smaller printer, lower `phone_h_max`.
-- **Hinge teeth:** the flat faces round the teeth stand 0.5 mm back (`face_gap`), so only the teeth touch. If the teeth do not seat fully, sand the tips lightly rather than changing the file.
-- **Nuts** press into hex pockets. If they are loose, lower `nut_fit`; if they will not go in, raise it, or pull them in with the bolt.
+## Shop-bought fallback (no printing)
 
-## Hardware (not yet priced)
+A Lamicall bike phone holder, about £13 to £20 in the UK (SJS Cycles lists the Lamicall BM02 at £17.99; PriceSpy shows Lamicall bike holders from about £13; checked 9 December 2026). Pick one with a jaw that locks or screws shut, not a spring-only clip, and check its bar range against Ian's measurement before buying.
 
-- 2x M5 x 20 socket cap screws and 2x M5 nuts (clamp; the nuts slide into slots in the top half)
-- 1x M6 x 40 hex head bolt, 1x M6 nut, 1x M6 washer (hinge)
-- 1x M5 x 30 hex head bolt, 1x M5 nut, 1x M5 penny washer (top jaw)
-- 4x M3 heat-set inserts (4.2 mm hole, 5 mm long) and 4x M3 x 10 countersunk screws (hinge block to cradle)
-- A strip of bike inner tube, about 20 x 90 mm, to line the clamp
+## What still depends on Ian measuring the handle
 
-## Putting it together
+1. **Tube diameter** where the mount goes (callipers). This picks the profile: MIGo comes in 22, 25, 29, 32, 35 and 39 mm, each ±1 mm. In between, wrap a strip of bike inner tube round the bar, or ask the designer for a size.
+2. **Tube shape.** All three clamp round tube only. Oval, square or flattened tube would need an adapter. Measure across twice at right angles to check.
+3. **Straight, clear length** of tube for the clamp (about 30 mm), away from bends, welds and grip foam, and somewhere the phone does not get in the way of the hands.
+4. **Phone width and thickness in its case.** Up to 82 mm wide: MIGo. Wider: Nominal Cycling Gear (up to 93 mm).
+5. **Viewing angle:** the screen should face the eyes of the person marking. Tilt back from upright = atan((eye height - mount height) / distance in front of the eyes). For example eyes at 1.6 m, mount at 1.0 m, 0.7 m ahead: about 40 degrees. With MIGo, set it by turning the clamp on the bar before tightening.
 
-1. Press the M6 nut into the hinge knob and the M5 nut into the jaw knob. Melt the 4 inserts into the hinge block.
-2. Screw the hinge block to the back of the cradle with the countersunk screws from the front. The heads must sit flush, as the phone lies on them.
-3. Drop the M5 x 30 bolt head into the top jaw's hex pocket, fit the jaw's key into the slot, then the penny washer and the jaw knob on the back.
-4. Slide the two M5 nuts into the ends of the clamp's top half. Wrap the inner tube strip round the bar, fit both halves and tighten the two M5 x 20 bolts from below, a little at a time each side.
-5. Put the M6 bolt through the clamp's hex pocket, the hinge teeth and the block, then the washer and the hinge knob. Set the tilt and tighten hard.
-6. To fit the phone: loosen the jaw knob, slide the top jaw up, rest the phone in the bottom jaw, push the top jaw down firmly and tighten.
+## After fitting
 
-## Known gaps
-
-- Not printed or tested yet. The tooth fit and the nut pockets may need a small change after a test print.
-- The hinge turns about the line of the tube. That is right for a cross bar that runs side to side. On a tube that runs front to back it would tilt the phone sideways, and needs a different clamp (not drawn).
-- The phone sits about 30 mm to one side of the clamp, because the hinge is on the clamp's side face.
-- The wedge lips are drawn for the phone sitting on bare plastic. Do not add foam to the plate without measuring `phone_t` with it.
-- No sun or rain cover. A phone in full sun can get hot enough to dim its screen.
+- Print in PETG or ASA, not PLA, which softens in the sun.
+- Use real steel bolts, not printed ones.
+- Check the knob is tight before each session. A phone lanyard to the handlebar is a cheap backup.
+- Once the phone is in, check that nothing covers the map page's LOWER and LIFT cues.

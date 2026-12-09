@@ -69,7 +69,7 @@ What still needs proving with hardware: that a phone's hotspot and Chrome with B
 All enclosures and mounts are 3D printed, with the print files kept in this repo under `enclosures/` so anyone can print their own:
 
 - Rover box with the antenna mount sitting directly above the paint nozzle.
-- Clamp to fit the line marker's handle or frame, plus a phone holder (first sketch in [`enclosures/phone-mount/`](../enclosures/phone-mount/)).
+- Clamp to fit the line marker's handle or frame, plus a phone holder (a published bike handlebar mount, shortlist in [`enclosures/phone-mount/`](../enclosures/phone-mount/)).
 - Weatherproof base station box and an antenna bracket for the roof or a pole. Outdoor parts should be printed in PETG or ASA, not PLA, which softens in sun.
 
 ## Open questions
