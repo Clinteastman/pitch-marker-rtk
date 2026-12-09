@@ -83,3 +83,16 @@ def test_walker_stands_on_a_setup_peg_and_asks_to_record():
         t += 0.1
     assert math.hypot(w.x, w.y) < 0.02
     assert asked == ["record"]        # once, not every tick (it asks again only after 5 s)
+
+
+def test_a_stroke_starts_where_the_wheel_went_down():
+    """The walker puts the wheel down before it moves in a tick, so that tick's move is paint
+    (Codex P2 on 78871ea: the first 11 cm of every stroke at 1.1 m/s were dropped)."""
+    from pmsim.markrun import paint_tick
+    strokes, stroke = {}, None
+    path = [(0.0, 0.0), (0.11, 0.0), (0.22, 0.0), (0.33, 0.0), (0.44, 0.0)]
+    down = [False, True, True, False, False]   # wheel down for the moves to 0.11 and 0.22
+    for i in range(1, len(path)):
+        stroke = paint_tick(strokes, stroke, down[i], 3, path[i - 1], True, path[i], True)
+    assert strokes == {3: [[(0.0, 0.0, True), (0.11, 0.0, True), (0.22, 0.0, True)]]}
+    assert stroke is None

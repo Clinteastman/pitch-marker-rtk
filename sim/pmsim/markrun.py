@@ -90,7 +90,7 @@ def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -
             frame = {"ok": True, "diff": 0.0, "placed": init["placed"]}
         bad_paint = 0         # screens that said paint, or wheel down, without an RTK fix: must stay 0
         walked = 0.0
-        last_xy = (walker.x, walker.y)
+        last_xy, last_ok = (walker.x, walker.y), False
         sent = -1
         t, done = 0.0, False
         while t < limit_s:
@@ -124,14 +124,9 @@ def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -
                 guide.call(op="next", step=walker.intent_step)
 
             walked += math.dist(last_xy, (walker.x, walker.y))
-            last_xy = (walker.x, walker.y)
-            if walker.paint and walker.paint_step in geoms:
-                if stroke is None:
-                    stroke = []
-                    strokes.setdefault(walker.paint_step, []).append(stroke)
-                stroke.append((walker.x, walker.y, bool(s["ok"])))
-            else:
-                stroke = None
+            stroke = paint_tick(strokes, stroke, walker.paint and walker.paint_step in geoms, walker.paint_step,
+                                last_xy, last_ok, (walker.x, walker.y), bool(s["ok"]))
+            last_xy, last_ok = (walker.x, walker.y), bool(s["ok"])
             if s.get("mode") == "done":
                 done = True
                 break
@@ -148,6 +143,19 @@ def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -
     return {"mode": mode, "seed": seed, "heading": heading, "done": done, "minutes": round(t / 60, 1),
             "walked_m": round(walked), "bad_paint": bad_paint, "frame": frame, "lines": lines, "pegs": pegs,
             "summary": summarise(lines, pegs)}
+
+
+def paint_tick(strokes, stroke, painting, step, prev, prev_ok, cur, ok):
+    """Add one tick of paint. The walker puts the wheel down before it moves in a tick
+    (Walker.advance), so the tick's whole move is painted: a new stroke starts at the
+    position before the move, not after it. Returns the open stroke, or None."""
+    if not painting:
+        return None
+    if stroke is None:
+        stroke = [(prev[0], prev[1], prev_ok)]
+        strokes.setdefault(step, []).append(stroke)
+    stroke.append((cur[0], cur[1], ok))
+    return stroke
 
 
 def summarise(lines, pegs):

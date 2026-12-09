@@ -225,19 +225,19 @@ Error is how far the paint was from the line, sideways. **Dash ends** is how far
 
 | Mode | Max cm | Mean cm | Dash ends max / mean cm | Put down / lift bias cm | Gaps (total cm) | Overspray cm | Missed dashes | Paint with no fix cm (longest) | Paint called with no fix | Pegs (worst cm) | Setup pegs off by cm |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| fixed | 8.4 | 2.1 | 36.6 / 10.9 | 14.4 / 0.3 | 71 (1088) | 252 | 0 of 64 | 0 (0) | 0 | 23 (3.6) | -0.7 |
-| realistic | 8.2 | 2.1 | 35.3 / 12.3 | 16 / 0.2 | 80 (1261) | 282 | 0 of 64 | 44 (44) | 0 | 23 (3.6) | -0.7 |
-| lose-fix | 8.8 | 2.1 | 39.4 / 12.8 | 16.5 / -2 | 76 (1370) | 228 | 0 of 64 | 1639 (44) | 0 | 23 (3.7) | -1.9 |
-| dropouts | 8.2 | 2.1 | 41.6 / 13.3 | 17.8 / -1.1 | 79 (1425) | 249 | 0 of 64 | 4257 (44) | 0 | 23 (3.7) | -0.5 |
-| fixed, wheel 0.3 m ahead | 8.1 | 2.1 | 37.2 / 11.9 | 14.9 / 0.9 | 74 (1169) | 316 | 0 of 64 | 0 (0) | 0 | 23 (3.0) | -0.6 |
-| realistic, wheel 0.3 m ahead | 8.4 | 2.1 | 40.5 / 13.3 | 17.9 / -1.7 | 80 (1416) | 225 | 0 of 64 | 44 (44) | 0 | 23 (3.0) | -0.6 |
+| fixed | 8.4 | 2.1 | 25.6 / 7.8 | 3.5 / 0.3 | 44 (534) | 399 | 0 of 64 | 0 (0) | 0 | 23 (3.6) | -0.7 |
+| realistic | 8.2 | 2.1 | 25.4 / 8.3 | 5.1 / 0.2 | 51 (631) | 371 | 0 of 64 | 44 (44) | 0 | 23 (3.6) | -0.7 |
+| lose-fix | 8.8 | 2.1 | 32.1 / 9.2 | 5.8 / -2 | 55 (782) | 337 | 0 of 64 | 1639 (44) | 0 | 23 (3.7) | -1.9 |
+| dropouts | 8.2 | 2.1 | 32.4 / 9.4 | 7.5 / -1.1 | 57 (833) | 325 | 0 of 64 | 4257 (44) | 0 | 23 (3.7) | -0.5 |
+| fixed, wheel 0.3 m ahead | 8.1 | 2.1 | 26.2 / 8.3 | 4 / 0.9 | 44 (561) | 430 | 0 of 64 | 0 (0) | 0 | 23 (3) | -0.6 |
+| realistic, wheel 0.3 m ahead | 8.4 | 2.1 | 29.5 / 9.3 | 7 / -1.7 | 57 (814) | 315 | 0 of 64 | 44 (44) | 0 | 23 (3) | -0.6 |
 
 What it shows:
 
 - The screen never called for paint, or the wheel down, without an RTK fix, in any mode.
 - Losing the fix costs at most a reaction time of paint (44 cm here), and BACK UP stops it leaving gaps.
 - The sideways error is mostly the person's wobble, not the maths.
-- Dash ends land about 11-13 cm from plan on average. **Put-downs land about 15 cm late; lifts are on time.** The cue's 0.4 s lead suits lifting but not putting down in this model. Worth timing with Ian on the real machine before changing it (`CUE_LEAD_S` in `guidance.js`).
+- Dash ends land about 8-9 cm from plan on average. **Put-downs land 3-8 cm late; lifts are on time.** (Before a scoring fix these read about 15 cm late: the score dropped the first tick of each stroke.) Worth timing with Ian on the real machine before changing the cue's 0.4 s lead (`CUE_LEAD_S` in `guidance.js`).
 - A wheel 0.3 m ahead of the antenna makes no real difference, as long as the setup pegs use the wheel.
 - **Placed on a map** (seed 1): placed exactly, it marks like a peg setup (pegs worst 3 cm). Placed 0.94 m out (0.8 m across, 0.5 m back), every peg is 93-97 cm out, all the same way: the shape holds, the whole pitch moves. Turned 0.5 degrees, the far corners move up to 62 cm. Standing on corner A and pressing Move to here pulls it back to a normal score.
 - Pegs far from the setup line are a few cm out. A 1 cm error on a setup peg over a 70 m baseline turns the pitch by about 0.01 degrees, which is about 2-3 cm 110 m away. Setup pegs further apart (say A and the far corner D) would shrink this.
