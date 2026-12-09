@@ -312,6 +312,23 @@ test("fix lost near the end: the tail is painted before Line done (Codex P2)", (
   assert.equal(sc.phase, "back");
 });
 
+test("fix lost while painting: LIFT NOW stays up for the whole outage (Codex P2)", () => {
+  const {s, t} = onLine("Near 5 m line");
+  const w = walker5(s, t);
+  for (let x = -1.2; x < -0.95; x += 0.1) w(x);
+  for (let x = 3; x < 4.05; x += 0.1) w(x);
+  assert.equal(w(4.1).cue.state, "painting");
+  for (let i = 0; i < 5; i++) {                           // half a second with no fix
+    const sc = w(4.2, 0);
+    assert.equal(sc.cue.text, "LIFT NOW");
+    assert.equal(sc.paint, false);
+  }
+  // the link itself dropping looks the same to the guidance: no position at all
+  s.reader.pos = null;
+  assert.equal(s.screen(t + 10000).cue.text, "LIFT NOW");
+  assert.notEqual(w(4.3).cue.text, "LIFT NOW");           // fix back: guidance again
+});
+
 test("fix lost in a gap between dashes, nothing missed: carry on, no back up", () => {
   const {s, t} = onLine("Near 5 m line");
   const w = walker5(s, t);
@@ -358,4 +375,63 @@ test("wheel offset at setup: the wheel is on the peg, so the pegs are recorded a
   assert.ok(s.frame.ok && Math.abs(s.frame.diff) < 0.003, "pegs " + s.frame.diff);
   s.feed(gga(at(12, 34, 37), 4), t);
   assert.ok(Math.hypot(s.screen(t).antennaPos[0] - 12, s.screen(t).antennaPos[1] - 34) < 0.005);
+});
+
+/* ---- placing the pitch by hand (on a map) ---- */
+const near = (a, b, tol) => Math.hypot(a[0] - b[0], a[1] - b[1]) < tol;
+
+test("place: a placed pitch is the same frame as pegs on the same spot", () => {
+  for (const h of [0, 37, 123.4, 271]) {
+    const pegs = session();
+    setUp(pegs, h, 0);                                     // pegs at pitch (0,0) and (70,0), pitch facing h
+    const placed = G.placeFrame({origin: {lat: O.lat, lon: O.lon, alt: 50}, heading: h});
+    for (const q of [[0, 0], [70, 0], [35, 50], [-3, 110], [70, 100]]) {
+      assert.ok(near(placed.toPitch(at(q[0], q[1], h)), q, 0.002), "heading " + h + " point " + q);
+      assert.ok(near(placed.toPitch(placed.toLL(q)), q, 1e-6));
+    }
+    // a peg setup turned into a placement gives back the same pitch
+    const again = G.placeFrame(G.placementOf(pegs.frame));
+    assert.ok(near(again.toPitch(at(35, 50, h)), pegs.frame.toPitch(at(35, 50, h)), 1e-4));
+    assert.ok(Math.abs(again.headingDeg - pegs.frame.headingDeg) < 1e-9);
+  }
+});
+
+test("place: nudge in cm along the pitch, and turn about a point that stays put", () => {
+  const pl = {origin: {lat: O.lat, lon: O.lon, alt: 50}, heading: 37};
+  const f0 = G.placeFrame(pl);
+  const spot = f0.toLL([10, 20]);                         // a fixed spot on the grass
+  const moved = G.placeFrame(G.movePlacement(pl, 0.03, -0.01));   // pitch 3 cm across, 1 cm back
+  assert.ok(near(moved.toPitch(spot), [10 - 0.03, 20 + 0.01], 1e-4));
+  const turned = G.rotatePlacement(pl, 0.5, [35, 50]);
+  const f1 = G.placeFrame(turned);
+  assert.ok(Math.abs(f1.headingDeg - 37.5) < 1e-9);
+  assert.ok(near(f1.toPitch(f0.toLL([35, 50])), [35, 50], 0.001));   // the centre stays put
+  // a far corner swings by about 69 m x 0.5 degrees = 60 cm
+  const swing = Math.hypot(...[0, 1].map(k => f1.toPitch(f0.toLL([0, 0]))[k] - [0, 0][k]));
+  assert.ok(Math.abs(swing - Math.hypot(35, 50) * 0.5 * Math.PI / 180) < 0.01, swing);
+});
+
+test("place: guidance runs from a placed pitch, saves, and snaps to a corner you stand on", () => {
+  const s = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), auto: true});
+  // placed 1.2 m out across and 0.4 m out up the pitch, from a satellite photo
+  s.usePlacement(G.movePlacement({origin: {lat: O.lat, lon: O.lon, alt: 50}, heading: 0}, 1.2, 0.4));
+  assert.ok(s.frame.ok);
+  let t = 0;
+  for (let i = 0; i < 5; i++) { s.feed(gga(at(0, 0, 0), 4), t); t += 100; }   // stood on the real corner A
+  const sc = s.screen(t - 100);
+  assert.equal(sc.mode, "peg");                          // straight into the job, no peg setup
+  const n = s.nearestPoint(t - 100);
+  assert.equal(n.name, "A");
+  assert.ok(Math.abs(n.dist - Math.hypot(1.2, 0.4)) < 0.005, n.dist);
+  const r = s.snapToNearest(t - 100);
+  assert.ok(r.ok, r.msg);
+  assert.ok(s.nearestPoint(t - 100).dist < 0.002);
+  assert.ok(near(s.frame.toPitch(at(70, 100, 0)), [70, 100], 0.003));   // the far corner is right too
+  // saved and used again next week
+  const saved = JSON.parse(JSON.stringify({placed: s.placement()}));
+  const s2 = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), frame: saved});
+  assert.ok(near(s2.frame.toPitch(at(33, 44, 0)), [33, 44], 0.003));
+  // too far from any planned peg: refuse rather than drag the pitch somewhere odd
+  s.feed(gga(at(20, 30, 0), 4), t);
+  assert.match(s.snapToNearest(t).msg, /No planned peg within 10 m/);
 });

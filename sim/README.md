@@ -140,11 +140,37 @@ Made for a phone in a fixed mount on the machine, portrait, read at arm's length
 
 Checked in Chrome at iPhone (390 x 844) and Android (412 x 915) sizes against the simulator. **Not yet tried on a real iPhone or Android phone.**
 
+### Place the pitch on a map (second way to set up)
+
+Ian's idea: see where you are on a map, drop the pitch on it, turn it to fit, press Place, and the guidance runs from there. The two-peg setup is still there.
+
+- **Place on map** (on the setup screen, or Menu, Place on map / adjust). The map centres on the rover's position, or the phone's own location before there is a fix (the phone's location needs https, so on `http://rover.local` it waits for the rover). The pitch is drawn full size and to scale.
+- Drag the pitch to move it. Twist with two fingers, drag the yellow ring, or use the slider and the 0.1 and 1 degree buttons to turn it. Drag elsewhere to pan, pinch to zoom.
+- **Nudge** in 1 cm, 10 cm or 1 m steps; the arrows point the way the pitch will move.
+- **Place pitch here** saves it on the phone (same place as a peg setup, **Use saved setup** brings it back), so it can be marked again next week from the same spot.
+- **Move to here** is the check: stand the wheel on a real corner (an old peg, say) and the pitch moves so its nearest planned peg is exactly there, keeping its angle. The box at the top says how far that peg is from you.
+
+**How close it is, said on the screen too:** satellite photos are usually placed to about 1 to 3 m, so the pitch lands within a metre or two of where it looked. Its shape is still exact. Marking again from the saved spot repeats to about 1 cm, as RTK does. To re-mark an existing pitch, use the two-peg setup on its old corners, or Move to here on one corner.
+
+| Place on map (iPhone size) | Adjust (Android size) | Guidance from a placed pitch |
+|---|---|---|
+| ![place](screenshots/8-place-on-map.jpg) | ![adjust](screenshots/10-place-adjust-android.jpg) | ![placed](screenshots/9-placed-guidance.jpg) |
+
+**Map source: none built in.** We checked the terms on 9 Dec 2026, looking for satellite tiles that an open-source (MIT) page may load free, with no account, key or payment. None was clearly allowed, so the page ships with no map source:
+
+- **Esri World Imagery**: the old tile address still answers with no key, but its terms link opens an app page with no readable terms. Esri's current basemap docs say tiles need an ArcGIS account and token ([basemaps docs](https://developers.arcgis.com/documentation/mapping-and-location-services/mapping/basemaps/), [terms of use](https://developers.arcgis.com/documentation/terms-of-use/)). Not clear enough to build in.
+- **EOX Sentinel-2 cloudless**: non-commercial only, and letting others re-use it needs EOX's written permission ([licence](https://cloudless.eox.at/documentation/license)). Also 10 m pixels, too coarse to place a pitch.
+- **OS Open Zoomstack**: free, but a drawn map, not photos.
+
+So Menu, **Satellite map (optional)** takes a tile address (with `{z}`, `{x}`, `{y}`) and its credit line, for a source you are allowed to use (for example under your own account). Without one, or if the tiles do not load, the map is a plain 10 m grid with you and the pitch on it, which still works for placing a pitch against where you stand.
+
+The map is our own small canvas code (web mercator tiles, pan, zoom), not Leaflet or MapLibre, to keep the page small for the ESP32: the whole page is about 80 KB. Only the tiles, if set, come from the internet. The placing maths is in `guidance.js` (`placeFrame`, `movePlacement`, `rotatePlacement`, `Session.usePlacement`, `snapToNearest`), with tests.
+
 ### Served by the rover
 
 The page will also be served by the rover's ESP32 over the phone's hotspot (`http://rover.local/pitch.html`). So:
 
-- It is self-contained: `pitch.html`, `guidance.js` and `pitch-layout.js`, about 60 KB in all, no fonts or scripts from anywhere else, relative links only.
+- It is self-contained: `pitch.html`, `guidance.js` and `pitch-layout.js`, about 80 KB in all, no fonts or scripts from anywhere else, relative links only.
 - The WebSocket address is the page's own host plus `/rover`. The Menu has a box to type another one (saved on the phone).
 - It works on plain http. **Keeping the screen on:** the Wake Lock API needs https, so on `http://rover.local` the page falls back to a tiny muted video playing in a loop. That trick is untested on a real phone. If the screen still goes off, set the phone's Auto-Lock to Never.
 - Bluetooth is optional (Chrome on Android or a PC, over https or localhost only). iPhone Safari uses the WebSocket.
@@ -155,7 +181,7 @@ The page will also be served by the rover's ESP32 over the phone's hotspot (`htt
 .venv\Scripts\python -m pmsim mark
 ```
 
-Marks the whole pitch in `fixed`, `realistic` and `lose-fix` modes (about 10-20 s each, faster than real time) and prints a table. `--modes fixed,dropouts`, `--seed`, `--heading`, `--length`, `--width`, `--in-goal`, `--wheel-offset 0.3`, `--no-tip` and `--json results.json` are there too. It needs Node.js, because the guidance is the page's own JavaScript.
+Marks the whole pitch in `fixed`, `realistic` and `lose-fix` modes (about 10-20 s each, faster than real time) and prints a table. `--modes fixed,dropouts`, `--seed`, `--heading`, `--length`, `--width`, `--in-goal`, `--wheel-offset 0.3`, `--no-tip` and `--json results.json` are there too. `run_job(place={...})` in `pmsim/markrun.py` sets the pitch up as if placed on a map instead (with a made-up placing error, and optionally the corner check). It needs Node.js, because the guidance is the page's own JavaScript.
 
 How it fits together, ten times a simulated second:
 
@@ -174,7 +200,7 @@ The guidance gets the rover's real NMEA text, the same as the page. The walker s
 - **Lines.** Go to a start point 1 m before the line, then the cue band counts down to each put-down and lift, with "NOW" about 0.4 s early to allow for reaction time. Paint stops if the wheel is more than 10 cm off the line.
 - **Lifting the front tips the machine back** 5-10 degrees, so the antenna moves back a few cm. The guidance ignores a step back of up to 15 cm, so the cue does not flicker back to PAINTING.
 - **Pegs.** Distance to the nearest peg still to go in, "PEG HERE" within 2 cm.
-- **Only on an RTK fix.** Anything but GGA quality 4, or no GGA for 0.5 s: `LIFT NOW` (red) if you were painting, else `WAIT FOR FIX` (grey).
+- **Only on an RTK fix.** Anything but GGA quality 4, or no GGA for 0.5 s: `LIFT NOW` (red) for the whole outage if you were painting, else `WAIT FOR FIX` (grey). Losing the rover link counts as losing the fix.
 - **After a fix loss** mid-line, if any planned paint was passed while the fix was out (even just before a dash), it says `BACK UP 82 cm` to just before it. A line is never marked done with its end still unpainted.
 
 ### The simulated walker
@@ -212,6 +238,7 @@ What it shows:
 - The sideways error is mostly the person's wobble, not the maths.
 - Dash ends land about 11-13 cm from plan on average. **Put-downs land about 15 cm late; lifts are on time.** The cue's 0.4 s lead suits lifting but not putting down in this model. Worth timing with Ian on the real machine before changing it (`CUE_LEAD_S` in `guidance.js`).
 - A wheel 0.3 m ahead of the antenna makes no real difference, as long as the setup pegs use the wheel.
+- **Placed on a map** (seed 1): placed exactly, it marks like a peg setup (pegs worst 3 cm). Placed 0.94 m out (0.8 m across, 0.5 m back), every peg is 93-97 cm out, all the same way: the shape holds, the whole pitch moves. Turned 0.5 degrees, the far corners move up to 62 cm. Standing on corner A and pressing Move to here pulls it back to a normal score.
 - Pegs far from the setup line are a few cm out. A 1 cm error on a setup peg over a 70 m baseline turns the pitch by about 0.01 degrees, which is about 2-3 cm 110 m away. Setup pegs further apart (say A and the far corner D) would shrink this.
 
 ### Ian's app
@@ -226,7 +253,7 @@ With `--path walk` the WebSocket carries two extra things, never on Bluetooth an
 
 ### Tests for this part
 
-`tests/js/guidance.test.js` (run by pytest with Node, or `node --test tests/js/guidance.test.js`) covers the layout, the two-peg frame at several headings, the width warning, left and right, dashes both ways, the cue wording, tipping without flicker, paint only on a fresh RTK fix, BACK UP (including the two cases Codex found), heading from movement, the wheel offset, and auto marking pegs. `tests/test_guidance_js.py` checks the page's maths against the rover's. `tests/test_markrun.py` marks the whole pitch in fixed, lose-fix, realistic and wheel-offset runs and fails if paint is ever called without a fix, a dash is missed, the error grows or the dash ends drift (flipping the left and right sign makes it fail at once). `tests/test_scoring_walker.py` checks the scoring and the walker on their own.
+`tests/js/guidance.test.js` (run by pytest with Node, or `node --test tests/js/guidance.test.js`) covers the layout, the two-peg frame at several headings, the width warning, left and right, dashes both ways, the cue wording, tipping without flicker, paint only on a fresh RTK fix, BACK UP (including the two cases Codex found), heading from movement, the wheel offset, and auto marking pegs. `tests/test_guidance_js.py` checks the page's maths against the rover's. `tests/test_markrun.py` marks the whole pitch in fixed, lose-fix, realistic and wheel-offset runs, and placed on a map (exact, a metre out, and a metre out then snapped to a corner), and fails if paint is ever called without a fix, a dash is missed, the error grows or the dash ends drift (flipping the left and right sign makes it fail at once). `tests/test_scoring_walker.py` checks the scoring and the walker on their own.
 
 | Path | What |
 |------|------|

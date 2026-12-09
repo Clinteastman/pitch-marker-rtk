@@ -61,20 +61,33 @@ class NodeGuide:
 
 
 def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -2.0, 50.0),
-            limit_s=4 * 3600, dt=0.1, outages=OUTAGES, walker=None, wheel_offset=0.0, tip=True):
-    """Mark the pitch once. Returns a result dict (see score())."""
+            limit_s=4 * 3600, dt=0.1, outages=OUTAGES, walker=None, wheel_offset=0.0, tip=True, place=None):
+    """Mark the pitch once. Returns a result dict (see score()).
+
+    place: set the pitch up as if placed on a map instead of two pegs. A dict of
+    dx, dy (metres across and up the pitch) and turn (degrees): how far the placing was off.
+    {} is a perfect placing. With "snap": True the walker starts stood on peg A, the
+    guidance moves the pitch so its nearest peg is there (the on-screen check), then marks.
+    """
     size = size or {"len": 100, "wid": 70, "goal": 10}
-    walker = walker or Walker(seed=seed, antenna_offset=wheel_offset, tip=tip)
+    snap = bool(place and place.get("snap"))
+    walker = walker or Walker(seed=seed, antenna_offset=wheel_offset, tip=tip, **({"start": (0.0, 0.0)} if snap else {}))
     rover = Rover(walker, origin=origin, heading=heading, mode=mode, mtu=0, seed=seed + 1000)
     guide = NodeGuide()
     wall0 = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
     try:
-        init = guide.call(op="init", size=size, auto=True, wheelOffset=wheel_offset)
+        place_msg = None
+        if place is not None:
+            place_msg = {"origin": {"lat": origin.lat, "lon": origin.lon, "alt": origin.alt}, "heading": heading,
+                         "dx": place.get("dx", 0.0), "dy": place.get("dy", 0.0), "turn": place.get("turn", 0.0)}
+        init = guide.call(op="init", size=size, auto=True, wheelOffset=wheel_offset, place=place_msg)
         steps = init["steps"]
         geoms = {int(k): v for k, v in init["geoms"].items()}
         strokes = {}          # step -> [stroke], stroke = [(x, y, fixed)]
         stroke = None
         pegs, frame = [], None
+        if init.get("placed"):
+            frame = {"ok": True, "diff": 0.0, "placed": init["placed"]}
         bad_paint = 0         # screens that said paint, or wheel down, without an RTK fix: must stay 0
         walked = 0.0
         last_xy = (walker.x, walker.y)
@@ -86,6 +99,12 @@ def run_job(mode="fixed", seed=1, size=None, heading=37.0, origin=Origin(52.0, -
                 rover.receive_rtcm(rtcm.fake_epoch(sent), now=t)
             text, _ = rover.step(t, wall=wall0 + timedelta(seconds=t), now=t)
             r = guide.call(op="tick", t=round(t * 1000), nmea=text or "")
+            if snap and t >= 0.5:
+                snapped = guide.call(op="snap", t=round(t * 1000))
+                if snapped["ok"]:
+                    frame["snapped_cm"] = round(snapped["moved"] * 100, 1)
+                    snap = False
+                r = guide.call(op="tick", t=round(t * 1000), nmea="")
             s = r["screen"]
             wheel_down = (s.get("cue") or {}).get("state") in WHEEL_DOWN
             if (s.get("paint") or wheel_down) and not (s["ok"] and s["q"] == 4):

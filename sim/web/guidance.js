@@ -115,8 +115,42 @@
       measured, expected, diff: measured - expected, ok: Math.abs(measured - expected) <= SETUP_TOL,
       headingDeg,
       toPitch(p) { const l = toLocal(this.origin, p); return [pt1[0] + c * l[0] - s * l[1], pt1[1] + s * l[0] + c * l[1]]; },
+      toLL(q) { const x = q[0] - pt1[0], y = q[1] - pt1[1]; return offsetLL(this.origin, c * x + s * y, -s * x + c * y); },
       bearing(courseDeg) { return ((courseDeg - headingDeg) % 360 + 360) % 360; },
     };
+  }
+
+  /* ---- a pitch placed by hand (on a map), not from pegs ----
+     A placement is {origin: {lat, lon, alt}, heading}: where pitch (0, 0) is, and the
+     compass bearing of the pitch +y axis (up the pitch). The shape is always exact;
+     only where it sits depends on how well it was placed. */
+  function placeFrame(pl) {
+    const h = pl.heading * D2R, ex = [Math.sin(h + Math.PI / 2), Math.cos(h + Math.PI / 2)];
+    // a frame "measured" from two made-up pegs 100 m apart along the pitch x axis: same maths as the pegs
+    const p2 = offsetLL(pl.origin, 100 * ex[0], 100 * ex[1]);
+    const f = makeFrame(Object.assign({alt: 0}, pl.origin), Object.assign(p2, {alt: pl.origin.alt || 0}), [0, 0], [100, 0]);
+    f.measured = f.expected = null; f.diff = 0; f.ok = true;
+    f.headingDeg = ((pl.heading % 360) + 360) % 360;
+    f.placed = {origin: {lat: pl.origin.lat, lon: pl.origin.lon, alt: pl.origin.alt || 0}, heading: f.headingDeg};
+    return f;
+  }
+  /* any frame as a placement, so a peg setup can be saved, nudged and turned the same way */
+  function placementOf(frame) {
+    if (frame.placed) return {origin: Object.assign({}, frame.placed.origin), heading: frame.placed.heading};
+    return {origin: frame.toLL([0, 0]), heading: frame.headingDeg};
+  }
+  /* move the whole pitch dx across and dy up the pitch, metres */
+  function movePlacement(pl, dx, dy) {
+    const h = pl.heading * D2R, c = Math.cos(h), s = Math.sin(h);
+    return {origin: offsetLL(pl.origin, c * dx + s * dy, -s * dx + c * dy), heading: pl.heading};
+  }
+  /* turn the pitch by d degrees (clockwise) about one of its own points, which stays put */
+  function rotatePlacement(pl, d, pivot) {
+    const before = placeFrame(pl).toLL(pivot);
+    const turned = {origin: pl.origin, heading: ((pl.heading + d) % 360 + 360) % 360};
+    const after = placeFrame(turned).toLL(pivot);
+    const back = toLocal(after, before);
+    return {origin: offsetLL(pl.origin, back[0], back[1]), heading: turned.heading};
   }
 
   /* ---- one line step ---- */
@@ -258,15 +292,34 @@
       return {ok: true, msg: "Recorded " + this.setup[this.recorded.length - 1].name};
     }
 
-    /* reuse a saved setup (same base, same pegs): {pegs:[p1, p2]} */
+    /* reuse a saved setup (same base, same pegs): {pegs:[p1, p2]}, or a placed pitch: {placed:{origin, heading}} */
     useFrame(saved) {
+      if (saved.placed) { this.usePlacement(saved.placed); return; }
       this.recorded = saved.pegs.slice(0, 2);
       this.frame = makeFrame(this.recorded[0], this.recorded[1], this.setup[0].pt, this.setup[1].pt);
       this.frame.pegs = this.recorded.slice();
     }
     resetSetup() { this.recorded = []; this.frame = null; }
 
-    enterStep() { this.phase = "approach"; this.painting = false; this.paintAlong = null; this.resumeAt = null; this.peak = null; }
+    /* set the pitch up from a placement (map, or saved) instead of two pegs */
+    usePlacement(pl) { this.recorded = []; this.frame = placeFrame(pl); }
+    placement() { return this.frame ? placementOf(this.frame) : null; }
+
+    /* the planned peg nearest the wheel now, and how far off it is: to check a placed pitch on the ground */
+    nearestPoint(now) {
+      const p = this.position(now);
+      return p ? nearestPeg(this.steps, this.setup, p) : null;
+    }
+    /* move the pitch so that nearest peg is exactly where the wheel is (keeps the heading) */
+    snapToNearest(now) {
+      const n = this.nearestPoint(now);
+      if (!n) return {ok: false, msg: "Wait for RTK fix"};
+      if (n.dist > 10) return {ok: false, msg: "No planned peg within 10 m"};
+      this.usePlacement(movePlacement(this.placement(), n.dx, n.dy));
+      return {ok: true, msg: "Moved the pitch " + metres(n.dist) + " so " + n.name + " is here", moved: n.dist};
+    }
+
+    enterStep() { this.liftNeeded = false; this.phase = "approach"; this.painting = false; this.paintAlong = null; this.resumeAt = null; this.peak = null; }
     next() { if (this.index < this.steps.length - 1) { this.index++; this.enterStep(); } }
     prev() { if (this.index > 0) { this.index--; this.enterStep(); } }
 
@@ -368,9 +421,12 @@
         const wasPainting = this.painting;
         if (this.phase === "mark" && this.resumeAt == null && this.peak != null) this.resumeAt = wasPainting ? this.paintAlong : this.peak;
         this.painting = false;
-        const cue = wasPainting ? {state: "no-fix", text: "LIFT NOW", sub: "no RTK fix"} : {state: "no-fix", text: "WAIT FOR FIX", sub: "front up"};
+        // keep saying LIFT NOW for the whole outage if the wheel was down when it started
+        if (wasPainting) this.liftNeeded = true;
+        const cue = this.liftNeeded ? {state: "no-fix", text: "LIFT NOW", sub: "no RTK fix"} : {state: "no-fix", text: "WAIT FOR FIX", sub: "front up"};
         return Object.assign(info, {phase: this.phase, paint: false, cue, say: "Wait for RTK fix"});
       }
+      this.liftNeeded = false;
       let l = guideLine(g, p, bearing);
       if (this.resumeAt != null) {
         if (this.phase === "mark") {
@@ -425,6 +481,18 @@
     }
   }
 
+  /* the planned peg (setup pegs and every peg step) nearest pitch point p, and the offset to it */
+  function nearestPeg(steps, setup, p) {
+    let best = null;
+    const pts = setup.map(s => [s.name, s.pt]);
+    for (const st of steps) for (const q of st.pts || []) pts.push(q);
+    for (const [name, pt] of pts) {
+      const d = Math.hypot(pt[0] - p[0], pt[1] - p[1]);
+      if (!best || d < best.dist) best = {name, pt, dist: d, dx: p[0] - pt[0], dy: p[1] - pt[1]};
+    }
+    return best;
+  }
+
   function avg(r, k) { return r.reduce((s, p) => s + p[k], 0) / r.length; }
   function nearest(open, pts, p) {
     let best = open[0], bd = Infinity;
@@ -433,5 +501,5 @@
   }
 
   return {RTK_FIXED, STALE_MS, SETUP_TOL, PAINT_GATE, ON_LINE, ON_PEG, RUNUP, LINE_DONE, CUE_LEAD_S, TIP_SLACK, HEADING_SPEED,
-          WHEEL_DOWN, toLocal, offsetLL, checksumOk, NmeaReader, makeFrame, lineGeom, paintWindow, guideLine, wheelCue, guidePeg, Session};
+          WHEEL_DOWN, toLocal, offsetLL, checksumOk, NmeaReader, makeFrame, placeFrame, placementOf, movePlacement, rotatePlacement, nearestPeg, lineGeom, paintWindow, guideLine, wheelCue, guidePeg, Session};
 });

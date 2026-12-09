@@ -48,3 +48,25 @@ def test_wheel_ahead_of_the_antenna():
     r = run_job(mode="fixed", seed=3, wheel_offset=0.3)
     s = check_common(r)
     assert abs(r["frame"]["diff"]) < 0.05
+
+
+def test_placed_on_a_map_round_trip():
+    # placed exactly: marks like a peg setup
+    r = run_job(mode="fixed", seed=4, place={})
+    check_common(r)
+    assert r["frame"]["placed"]["heading"] == 37.0
+
+
+def test_placed_off_by_a_metre_shows_up_in_the_score():
+    # a satellite photo a metre out moves the whole pitch a metre: the shape is still exact
+    r = run_job(mode="fixed", seed=5, place={"dx": 0.8, "dy": -0.5})
+    assert r["done"] and r["bad_paint"] == 0
+    errs = [p["err_cm"] for p in r["pegs"]]
+    assert all(88 < e < 101 for e in errs), errs        # every peg about 94 cm out, the same way
+
+
+def test_placed_then_snapped_to_a_corner():
+    # stand on the real corner A, press the check: the pitch moves there, then marks as usual
+    r = run_job(mode="fixed", seed=6, place={"dx": 0.8, "dy": -0.5, "snap": True})
+    check_common(r)
+    assert 85 < r["frame"]["snapped_cm"] < 100

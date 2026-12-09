@@ -48,6 +48,19 @@
   #menu input[type=checkbox]{width:26px;height:26px}
   #menu .row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
   #menu .row button{flex:1 1 40%}
+  /* placing the pitch on a map */
+  #place{position:fixed;inset:0;background:#101910;display:none;flex-direction:column;z-index:6;
+         padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  #place.open{display:flex}
+  #placeHelp{font-size:14px;line-height:1.3;padding:6px 8px;background:#000;color:#e8eee4}
+  #placeBox{position:relative;flex:1;min-height:0}
+  #pmap{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  #attrib{position:absolute;right:4px;bottom:4px;font-size:11px;background:rgba(0,0,0,.6);padding:2px 5px;border-radius:4px;max-width:70%}
+  #placeInfo{position:absolute;left:6px;top:6px;font-size:15px;font-weight:700;background:rgba(0,0,0,.7);padding:4px 8px;border-radius:6px}
+  .pctl{display:flex;gap:5px;padding:4px 6px;background:#000;align-items:center}
+  .pctl button{min-height:46px;padding:4px 6px;font-size:16px}
+  .pctl input[type=range]{flex:1;height:36px}
+  .arrow{display:inline-block}
   .mute{color:#b8c4b2;font-size:15px;margin:4px 0}
   .warn{color:#ff8a80;font-weight:800}
 </style>
@@ -60,6 +73,7 @@
 <div id="bar">
   <button id="btPrev" class="small">Back</button>
   <button id="btRecord" class="go">Record peg A</button>
+  <button id="btPlace">Place on map</button>
   <button id="btPeg">Peg here</button>
   <button id="btNext">Next</button>
   <button id="btMenu" class="small">Menu</button>
@@ -80,7 +94,8 @@
     <label>In-goal <input type="number" id="goal" step="0.5" inputmode="decimal"></label>
   </div>
   <p class="mute">Push the paint wheel onto peg A (left end of the first try line), stand still, press Record. Then the same on peg C (right end).</p>
-  <div class="row"><button id="btSaved">Use saved setup</button><button id="btRedo">Redo setup</button></div>
+  <p class="mute">Or place the pitch on a map: quicker for a new pitch, but only as close as the map (see below).</p>
+  <div class="row"><button id="btSaved">Use saved setup</button><button id="btRedo">Redo setup</button><button id="btPlace2">Place on map / adjust</button></div>
   <p id="setupMsg" class="mute"></p>
 
   <h2>Settings</h2>
@@ -90,6 +105,28 @@
   <label><input type="checkbox" id="sound" checked> Beep and buzz at PUT DOWN NOW and LIFT NOW</label>
   <label><input type="checkbox" id="simWalker"> Simulator: let the simulated walker press buttons</label>
   <p class="mute" id="awake">Screen awake: starts when you press Connect.</p>
+  <h2>Satellite map (optional)</h2>
+  <label>Tile address <input id="tileUrl" placeholder="https://.../{z}/{y}/{x}" style="flex:1;min-width:0"></label>
+  <label>Credit <input id="tileCredit" placeholder="who the photos belong to" style="flex:1;min-width:0"></label>
+  <p class="mute">No map source is built in, because none we checked clearly allows free use in an open project. Paste a tile address you are allowed to use, with {z}, {x} and {y} in it, and its credit line. Without one, Place on map shows a plain 10 m grid with you on it.</p>
+</div>
+
+<div id="place" role="dialog" aria-label="Place the pitch on a map">
+  <div id="placeHelp"><b>Drag the pitch onto the grass, twist or use the slider to turn it, then Place.</b>
+    Satellite photos are usually 1 to 3 m out, so the pitch can land a metre or two from where it looks. Its shape is exact,
+    and marking again from the saved spot repeats to about 1 cm. Re-marking an old pitch? Use the two-peg setup on its old
+    corners, or stand on one corner and press Move to here.</div>
+  <div id="placeBox"><canvas id="pmap" aria-label="Map with the pitch on it"></canvas><div id="placeInfo"></div><div id="attrib"></div></div>
+  <div class="pctl"><button id="rotL1">-1&deg;</button><button id="rotL">-0.1&deg;</button>
+    <input type="range" id="rot" min="0" max="359.9" step="0.1" aria-label="Turn the pitch">
+    <button id="rotR">+0.1&deg;</button><button id="rotR1">+1&deg;</button></div>
+  <div class="pctl"><span>Nudge</span>
+    <button id="nU" aria-label="Move up the pitch"><span class="arrow">&uarr;</span></button>
+    <button id="nD" aria-label="Move down the pitch"><span class="arrow">&darr;</span></button>
+    <button id="nL" aria-label="Move to the pitch's left"><span class="arrow">&larr;</span></button>
+    <button id="nR" aria-label="Move to the pitch's right"><span class="arrow">&rarr;</span></button>
+    <button id="nStep" style="flex:0 0 5.2em">10 cm</button></div>
+  <div class="pctl"><button id="btSnap">Move to here</button><button id="btPlaceCancel">Cancel</button><button id="btPlaceOk" class="go" style="flex:2">Place pitch here</button></div>
 </div>
 
 <script src="pitch-layout.js"></script>
@@ -120,7 +157,7 @@ $("wheel").value = store.get(WHEEL_KEY) || 0;
 /* ---- the job: pitch size, steps and the guidance session ---- */
 let size = Object.assign({}, PL.UNION), session = null, last = null, geoms = [], lineSteps = [];
 function newSession(keepFrame) {
-  const frame = keepFrame && session && session.frame ? {pegs: session.frame.pegs} : null;
+  const frame = keepFrame && session && session.frame ? (session.frame.placed ? {placed: session.frame.placed} : {pegs: session.frame.pegs}) : null;
   session = new G.Session({steps: PL.rugbyUnion(size), setup: PL.defaultSetup(size), auto: $("auto").checked,
                            wheelOffset: wheelOffset(), frame});
   geoms = session.steps.map(st => st.kind === "line" ? G.lineGeom(st) : null);
@@ -158,7 +195,7 @@ $("btSaved").onclick = () => {
   const s = store.get(SAVE_KEY);
   if (!s) { note("No saved setup on this phone."); return; }
   size = s.size; for (const k of ["len", "wid", "goal"]) $(k).value = size[k];
-  newSession(false); session.useFrame({pegs: s.pegs}); note("Using the saved setup."); update();
+  newSession(false); session.useFrame(s.placed ? {placed: s.placed} : {pegs: s.pegs}); note("Using the saved setup."); update();
 };
 $("btNext").onclick = () => { session.next(); update(); };
 $("btPrev").onclick = () => { session.prev(); update(); };
@@ -251,11 +288,14 @@ function update() {
   sendScreen(sc);
   const q = session.reader.pos && sc.fresh ? sc.q : 0, setup = sc.mode === "setup";
   const badSetup = session.frame && !session.frame.ok;
-  $("fix").textContent = !link ? "Not connected" : badSetup ? "CHECK SETUP" : (FIX_TEXT[q] || "Quality " + q);
-  $("fix").className = "fix " + (link && badSetup ? "bad" : "q" + (link ? q : 0));
+  $("fix").textContent = !link ? (wasLinked ? "LINK LOST" : "Not connected") : badSetup ? "CHECK SETUP" : (FIX_TEXT[q] || "Quality " + q);
+  $("fix").className = "fix " + ((link && badSetup) || (!link && wasLinked) ? "bad" : "q" + (link ? q : 0));
 
   // the one big cue
-  const cue = !link ? {state: "info", text: "CONNECT", sub: "tap Menu, then Connect"} : sc.cue || {state: "info", text: "", sub: ""};
+  // before the first connection: CONNECT. A link lost later keeps the guidance's own cue (LIFT NOW if painting)
+  let cue = sc.cue || {state: "info", text: "", sub: ""};
+  if (!link && !wasLinked) cue = {state: "info", text: "CONNECT", sub: "tap Menu, then Connect"};
+  else if (!link) cue = Object.assign({}, cue, {sub: "ROVER LINK LOST" + (cue.sub ? ": " + cue.sub : "")});
   let cls = "c-" + cue.state;
   if (cue.state === "no-fix" && cue.text === "LIFT NOW") cls = "c-no-fix-lift";
   $("cue").className = cls;
@@ -275,13 +315,15 @@ function update() {
   if (marking) $("off").textContent = Math.abs(sc.off) < 0.005 ? "on line" : cmText(sc.off) + (sc.off > 0 ? " right" : " left");
 
   // buttons: Record during setup, otherwise small manual ones (hands-free needs none)
-  $("btRecord").style.display = setup ? "" : "none";
+  $("btRecord").style.display = $("btPlace").style.display = setup ? "" : "none";
   $("btRecord").textContent = "Record peg " + (setup ? sc.setupName : "");
   $("btPeg").style.display = !setup && sc.kind === "peg" && !$("auto").checked ? "" : "none";
   $("btPrev").style.display = $("btNext").style.display = setup ? "none" : "";
 
   let msg = "";
-  if (session.frame) {
+  if (session.frame && session.frame.placed) {
+    msg = "Placed on the map, facing " + session.frame.headingDeg.toFixed(1) + " degrees. It sits as close as the map photo: usually within 1 to 3 m. Stand on a corner and use Place on map, Move to here, to pin it down.";
+  } else if (session.frame) {
     const f = session.frame;
     msg = "Pegs " + f.measured.toFixed(3) + " m apart, plan says " + f.expected.toFixed(3) + " m (" + (f.diff >= 0 ? "+" : "") + (f.diff * 100).toFixed(1) + " cm).";
     if (!f.ok) msg = "<span class='warn'>Check the pegs: more than " + G.SETUP_TOL * 100 + " cm out. " + msg + " Redo the setup, or check the width.</span>";
@@ -399,8 +441,220 @@ function whole(r, sc, big, inset) {
   if (sc && sc.pos) dot(sc.pos, inset ? 5 : 8, "#29b6f6");
 }
 
+/* ---- placing the pitch on a map (instead of, or to adjust, the two-peg setup) ----
+   A small canvas map of our own: web mercator tiles if a tile address is set, a 10 m grid if
+   not (or if the tiles do not load). The maths for the pitch itself is in guidance.js. */
+const TILE_KEY = "pitchRtkTiles", TILE = 256, MAX_TILE_Z = 19;
+const tiles = store.get(TILE_KEY) || {url: "", credit: ""};
+$("tileUrl").value = tiles.url; $("tileCredit").value = tiles.credit;
+$("tileUrl").onchange = $("tileCredit").onchange = () => {
+  tiles.url = $("tileUrl").value.trim(); tiles.credit = $("tileCredit").value.trim(); store.set(TILE_KEY, tiles); tileCache.clear();
+};
+const pcv = $("pmap"), pctx = pcv.getContext("2d"), tileCache = new Map();
+const P = {view: null, pl: null, ptrs: new Map(), mode: null, start: null, step: 0.1};
+const pitchCentre = () => [size.wid / 2, size.len / 2];
+const merc = (ll, z) => { const n = TILE * 2 ** z, s = Math.sin(ll.lat * Math.PI / 180);
+  return [(ll.lon + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n]; };
+const unmerc = (x, y, z) => { const n = TILE * 2 ** z;
+  return {lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, lon: x / n * 360 - 180}; };
+const mPerPx = () => 156543.034 * Math.cos(P.view.lat * Math.PI / 180) / 2 ** P.view.z;
+function toScreen(ll) {
+  const c = merc(P.view, P.view.z), q = merc(ll, P.view.z);
+  return [q[0] - c[0] + pcv.clientWidth / 2, q[1] - c[1] + pcv.clientHeight / 2];
+}
+function fromScreen(x, y) {
+  const c = merc(P.view, P.view.z);
+  return unmerc(x - pcv.clientWidth / 2 + c[0], y - pcv.clientHeight / 2 + c[1], P.view.z);
+}
+function livePos() { const p = session.reader.pos; return p && p.lat != null && now() - p.t <= 2000 ? p : null; }
+
+async function openPlace() {
+  startAudio();
+  // start from the current setup if there is one, else the rover, else the phone (https only)
+  let centre = null;
+  if (session.frame) { P.pl = session.placement(); centre = G.placeFrame(P.pl).toLL(pitchCentre()); }
+  else {
+    centre = livePos();
+    if (!centre && navigator.geolocation && window.isSecureContext) {
+      centre = await new Promise(res => navigator.geolocation.getCurrentPosition(
+        g => res({lat: g.coords.latitude, lon: g.coords.longitude, alt: 0}), () => res(null), {timeout: 8000, maximumAge: 60000}));
+    }
+    if (centre) {
+      // pitch centre on the map centre, facing north to start with
+      const c = pitchCentre();
+      P.pl = {origin: G.offsetLL(Object.assign({alt: 0}, centre), -c[0], -c[1]), heading: 0};
+    } else P.pl = null;
+  }
+  P.view = centre ? {lat: centre.lat, lon: centre.lon, z: 18} : {lat: 52, lon: -2, z: 18};
+  $("place").classList.add("open");
+  placeDraw();
+}
+function closePlace() { $("place").classList.remove("open"); update(); }
+$("btPlace").onclick = $("btPlace2").onclick = () => { openMenu(false); openPlace(); };
+$("btPlaceCancel").onclick = closePlace;
+$("btPlaceOk").onclick = () => {
+  if (!P.pl) return;
+  session.usePlacement(P.pl);
+  store.set(SAVE_KEY, {size, placed: session.placement()});
+  note("Pitch placed. It is as close as the map: check a corner if it matters.");
+  closePlace();
+};
+const turn = d => { if (P.pl) { P.pl = G.rotatePlacement(P.pl, d, pitchCentre()); placeDraw(); } };
+$("rotL1").onclick = () => turn(-1); $("rotL").onclick = () => turn(-0.1);
+$("rotR").onclick = () => turn(0.1); $("rotR1").onclick = () => turn(1);
+$("rot").oninput = () => turn(parseFloat($("rot").value) - P.pl.heading);
+const STEPS = [0.01, 0.1, 1];
+$("nStep").onclick = () => { P.step = STEPS[(STEPS.indexOf(P.step) + 1) % STEPS.length]; placeDraw(); };
+const nudge = (dx, dy) => { if (P.pl) { P.pl = G.movePlacement(P.pl, dx * P.step, dy * P.step); placeDraw(); } };
+$("nU").onclick = () => nudge(0, 1); $("nD").onclick = () => nudge(0, -1);
+$("nL").onclick = () => nudge(-1, 0); $("nR").onclick = () => nudge(1, 0);
+/* the check: stand the wheel on a real corner (an old peg, say) and move the pitch so that corner is here */
+function check() {
+  const p = livePos();
+  if (!P.pl || !p || p.q !== G.RTK_FIXED) return null;
+  const f = G.placeFrame(P.pl), w = session.wheel(f.toPitch(p), session.heading);
+  return G.nearestPeg(session.steps, session.setup, w);
+}
+$("btSnap").onclick = () => {
+  const n = check();
+  if (!n) return note("Needs an RTK fix and a pitch on the map.");
+  if (n.dist > 10) return note("No planned peg within 10 m of you.");
+  P.pl = G.movePlacement(P.pl, n.dx, n.dy);
+  note("Moved the pitch " + (n.dist < 1 ? Math.round(n.dist * 100) + " cm" : n.dist.toFixed(2) + " m") + ": " + (n.name ? "peg " + n.name : "that peg") + " is where you stand.");
+  placeDraw();
+};
+
+/* dragging: one finger on the pitch moves it, on the ring turns it, elsewhere pans; two fingers zoom and twist */
+function pitchAt(x, y) {
+  if (!P.pl) return null;
+  return G.placeFrame(P.pl).toPitch(fromScreen(x, y));
+}
+function ringPt() { return [size.wid / 2, size.len + size.goal + 6]; }
+const evXY = e => { const r = pcv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+pcv.addEventListener("pointerdown", e => {
+  pcv.setPointerCapture(e.pointerId);
+  P.ptrs.set(e.pointerId, evXY(e));
+  if (P.ptrs.size === 1) {
+    const [x, y] = evXY(e), q = pitchAt(x, y);
+    const ring = P.pl ? toScreen(G.placeFrame(P.pl).toLL(ringPt())) : null;
+    if (ring && Math.hypot(ring[0] - x, ring[1] - y) < 30) P.mode = "turn";
+    else if (q && q[0] > -4 && q[0] < size.wid + 4 && q[1] > -size.goal - 4 && q[1] < size.len + size.goal + 4) P.mode = "move";
+    else P.mode = "pan";
+  } else if (P.ptrs.size === 2) {
+    const [a, b] = [...P.ptrs.values()];
+    P.mode = "pinch";
+    P.start = {d: Math.hypot(b[0] - a[0], b[1] - a[1]), ang: Math.atan2(b[1] - a[1], b[0] - a[0]), z: P.view.z, pl: P.pl};
+  }
+});
+pcv.addEventListener("pointermove", e => {
+  if (!P.ptrs.has(e.pointerId)) return;
+  const old = P.ptrs.get(e.pointerId), cur = evXY(e);
+  P.ptrs.set(e.pointerId, cur);
+  const dx = cur[0] - old[0], dy = cur[1] - old[1], m = mPerPx();
+  if (P.mode === "move" && P.pl) {
+    P.pl = {origin: G.offsetLL(P.pl.origin, dx * m, -dy * m), heading: P.pl.heading};
+  } else if (P.mode === "pan") {
+    P.view = Object.assign(G.offsetLL(Object.assign({alt: 0}, P.view), -dx * m, dy * m), {z: P.view.z});
+  } else if (P.mode === "turn" && P.pl) {
+    const c = toScreen(G.placeFrame(P.pl).toLL(pitchCentre()));
+    const want = (Math.atan2(cur[0] - c[0], c[1] - cur[1]) * 180 / Math.PI + 360) % 360;
+    P.pl = G.rotatePlacement(P.pl, want - P.pl.heading, pitchCentre());
+  } else if (P.mode === "pinch" && P.ptrs.size === 2) {
+    const [a, b] = [...P.ptrs.values()];
+    P.view.z = Math.max(14, Math.min(22, P.start.z + Math.log2(Math.hypot(b[0] - a[0], b[1] - a[1]) / P.start.d)));
+    if (P.start.pl) {
+      const twist = (Math.atan2(b[1] - a[1], b[0] - a[0]) - P.start.ang) * 180 / Math.PI;
+      P.pl = G.rotatePlacement(P.start.pl, twist, pitchCentre());
+    }
+  }
+  placeDraw();
+});
+const ptrUp = e => { P.ptrs.delete(e.pointerId); if (P.ptrs.size < 2 && P.mode === "pinch") P.mode = null; if (!P.ptrs.size) P.mode = null; };
+pcv.addEventListener("pointerup", ptrUp);
+pcv.addEventListener("pointercancel", ptrUp);
+pcv.addEventListener("wheel", e => { e.preventDefault(); P.view.z = Math.max(14, Math.min(22, P.view.z - e.deltaY / 400)); placeDraw(); }, {passive: false});
+
+let placeWanted = false;
+function placeDraw() { if (!placeWanted) { placeWanted = true; requestAnimationFrame(placePaint); } }
+setInterval(() => { if ($("place").classList.contains("open")) placeDraw(); }, 500);   // live position, tiles arriving
+function placePaint() {
+  placeWanted = false;
+  if (!P.view) return;
+  const dpr = window.devicePixelRatio || 1, W = pcv.clientWidth, H = pcv.clientHeight;
+  if (pcv.width !== Math.round(W * dpr) || pcv.height !== Math.round(H * dpr)) { pcv.width = Math.round(W * dpr); pcv.height = Math.round(H * dpr); }
+  const c = pctx;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = "#1d3a22"; c.fillRect(0, 0, W, H);
+  const shown = drawTiles(c, W, H);
+  if (!shown) drawGrid(c, W, H);
+  $("attrib").textContent = shown ? tiles.credit : tiles.url ? "Map tiles did not load: 10 m grid" : "No map set: 10 m grid";
+  if (P.pl) {
+    const f = G.placeFrame(P.pl), S = q => toScreen(f.toLL(q));
+    const poly = [[0, -size.goal], [size.wid, -size.goal], [size.wid, size.len + size.goal], [0, size.len + size.goal]].map(S);
+    c.beginPath(); poly.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath();
+    c.fillStyle = "rgba(255,255,255,.12)"; c.fill();
+    c.lineCap = "round"; c.strokeStyle = "#fff"; c.lineWidth = 2;
+    for (const g of geoms) if (g) for (const [a, b] of g.runs) {
+      const p = S([g.a[0] + g.ux * a, g.a[1] + g.uy * a]), q = S([g.a[0] + g.ux * b, g.a[1] + g.uy * b]);
+      c.beginPath(); c.moveTo(p[0], p[1]); c.lineTo(q[0], q[1]); c.stroke();
+    }
+    // the turn ring, out past the far dead-ball line, and the setup pegs named
+    const ctr = S(pitchCentre()), ring = S(ringPt());
+    c.setLineDash([6, 6]); c.beginPath(); c.moveTo(ctr[0], ctr[1]); c.lineTo(ring[0], ring[1]); c.strokeStyle = "#ffd400"; c.stroke(); c.setLineDash([]);
+    c.beginPath(); c.arc(ring[0], ring[1], 16, 0, 7); c.fillStyle = "#ffd400"; c.fill();
+    c.fillStyle = "#000"; c.font = "800 15px system-ui,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("\u21bb", ring[0], ring[1] + 1);
+    c.fillStyle = "#ffd400"; c.font = "800 16px system-ui,sans-serif";
+    for (const sp of session.setup) { const q = S(sp.pt); c.beginPath(); c.arc(q[0], q[1], 5, 0, 7); c.fill(); c.fillText(sp.name, q[0], q[1] + 16); }
+    $("rot").value = P.pl.heading.toFixed(1);
+    // the nudge arrows point the way the pitch will move on this north-up map
+    for (const id of ["nU", "nR", "nD", "nL"]) $(id).firstChild.style.transform = "rotate(" + P.pl.heading + "deg)";
+  }
+  const me = livePos();
+  if (me) { const q = toScreen(me); c.beginPath(); c.arc(q[0], q[1], 8, 0, 7); c.fillStyle = me.q === G.RTK_FIXED ? "#29b6f6" : "#ffb300"; c.fill(); c.lineWidth = 3; c.strokeStyle = "#000"; c.stroke(); }
+  const n = check();
+  $("placeInfo").textContent = !P.pl ? "No position yet: connect the rover first" :
+    "Facing " + P.pl.heading.toFixed(1) + "\u00b0 \u00b7 nudge " + (P.step < 1 ? P.step * 100 + " cm" : "1 m") +
+    (n ? " \u00b7 " + (n.name ? "peg " + n.name : "nearest peg") + " " + (n.dist < 1 ? Math.round(n.dist * 100) + " cm" : n.dist.toFixed(1) + " m") + " from you" : "");
+  $("nStep").textContent = P.step < 1 ? P.step * 100 + " cm" : "1 m";
+  $("btPlaceOk").disabled = !P.pl;
+}
+function drawTiles(c, W, H) {
+  if (!tiles.url) return false;
+  const z = Math.min(MAX_TILE_Z, Math.round(P.view.z)), k = 2 ** (P.view.z - z), n = 2 ** z;
+  const ctr = merc(P.view, z), tsz = TILE * k;
+  const x0 = Math.floor((ctr[0] - W / 2 / k) / TILE), x1 = Math.floor((ctr[0] + W / 2 / k) / TILE);
+  const y0 = Math.floor((ctr[1] - H / 2 / k) / TILE), y1 = Math.floor((ctr[1] + H / 2 / k) / TILE);
+  let any = false;
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+    if (y < 0 || y >= n) continue;
+    const xx = ((x % n) + n) % n, key = z + "/" + xx + "/" + y;
+    let t = tileCache.get(key);
+    if (!t) {
+      t = new Image();
+      t.onload = placeDraw; t.onerror = () => { t.bad = true; placeDraw(); };
+      t.src = tiles.url.replace("{z}", z).replace("{x}", xx).replace("{y}", y);
+      tileCache.set(key, t);
+      if (tileCache.size > 400) tileCache.delete(tileCache.keys().next().value);
+    }
+    if (t.complete && !t.bad && t.naturalWidth) {
+      c.drawImage(t, W / 2 + (x * TILE - ctr[0]) * k, H / 2 + (y * TILE - ctr[1]) * k, tsz + 0.5, tsz + 0.5);
+      any = true;
+    }
+  }
+  return any;
+}
+function drawGrid(c, W, H) {
+  // 10 m squares, north up, round the map centre
+  const m = mPerPx(), step = 10 / m;
+  c.strokeStyle = "rgba(255,255,255,.18)"; c.lineWidth = 1;
+  for (let x = W / 2 % step; x < W; x += step) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); }
+  for (let y = H / 2 % step; y < H; y += step) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
+  c.fillStyle = "rgba(255,255,255,.7)"; c.font = "700 13px system-ui,sans-serif"; c.textAlign = "left"; c.fillText("N \u2191", 8, H - 10);
+}
+window.addEventListener("resize", placeDraw);
+
 /* ---- transports, as in the test page (index.html): one rover link at a time ---- */
-let link = null, wsLink = null, writeRtcm = null, mtu = 23;
+let link = null, wsLink = null, writeRtcm = null, mtu = 23, wasLinked = false;
 function linkText(t) { $("link").textContent = t; }
 function newLink(close) {
   if (link) { const old = link; link = null; old.close(); }
@@ -408,7 +662,8 @@ function newLink(close) {
   link = {close};
   return link;
 }
-function linkDown(me, text) { if (link !== me) return; link = null; writeRtcm = null; wsLink = null; linkText(text); update(); }
+// a lost link is a lost fix: drop the position at once, so a wheel that was down gets LIFT NOW
+function linkDown(me, text) { if (link !== me) return; link = null; writeRtcm = null; wsLink = null; session.reader.pos = null; linkText(text); update(); }
 function handleStatus(dv) { if (dv.byteLength >= 14) { const m = dv.getUint16(10, true); mtu = m === 0 ? 4096 : m; } }
 
 $("btWs").onclick = () => {
@@ -417,7 +672,7 @@ $("btWs").onclick = () => {
   try { ws = new WebSocket($("wsUrl").value.trim()); } catch (e) { linkText("Bad address: " + e.message); return; }
   const me = newLink(() => ws.close());
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => { if (link !== me) return; wsLink = ws; linkText("Connected to " + $("wsUrl").value.trim() + "."); writeRtcm = async b => ws.send(b); openMenu(false); };
+  ws.onopen = () => { if (link !== me) return; wsLink = ws; wasLinked = true; linkText("Connected to " + $("wsUrl").value.trim() + "."); writeRtcm = async b => ws.send(b); openMenu(false); };
   ws.onmessage = e => {
     if (link !== me) return;
     if (typeof e.data !== "string") return handleStatus(new DataView(e.data));
@@ -446,6 +701,7 @@ $("btBle").onclick = async () => {
     if (link !== me) return;
     handleStatus(await st.readValue());
     writeRtcm = b => rt.writeValueWithoutResponse(b);
+    wasLinked = true;
     linkText("Bluetooth connected to " + (dev.name || "rover") + "."); openMenu(false);
   } catch (e) { linkText("Bluetooth: " + e.message); }
 };
