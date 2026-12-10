@@ -641,3 +641,57 @@ test("calibrate on a peg, round trip: two records, then the saved offset puts th
   for (let i = 0; i < 20; i++) still.feed(gga(at(0, 0, 0), 4), i * 100);
   assert.match(still.calRecord(1900).msg, /Walk the wheel straight onto the peg/);
 });
+
+/* ---- picking the job up again after the page reloads (dress rehearsal finding) ---- */
+function reloaded(s) {
+  // what the page keeps on the phone, through JSON as localStorage does, into a brand new session
+  const saved = JSON.parse(JSON.stringify(Object.assign(s.progress(), {frame: {pegs: s.frame.pegs}})));
+  const n = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup()});
+  n.useFrame(saved.frame);
+  n.resume(saved);
+  return n;
+}
+
+test("reload mid-dash: same line, carries on from where the paint stopped, nothing painted twice", () => {
+  const {s, t} = onLine("Near 5 m line");
+  const w = walker5(s, t);
+  for (let x = -1.2; x < -0.95; x += 0.1) w(x);
+  for (let x = 0; x < 4.05; x += 0.1) w(x);
+  assert.equal(w(4.1).paint, true);
+  const n = reloaded(s);
+  assert.equal(n.index, s.index);
+  assert.ok(Math.abs(n.progress().along - 4.1) < 0.02, n.progress().along);
+  const w2 = walker5(n, t + 60000);
+  const sc = w2(4.1);                                     // stood where it stopped: paint on at once
+  assert.equal(sc.phase, "mark");
+  assert.equal(sc.paint, true);
+  assert.equal(sc.cue.state, "painting");
+});
+
+test("reload mid-dash after rolling on: BACK UP to where the paint stopped", () => {
+  const {s, t} = onLine("Near 5 m line");
+  const w = walker5(s, t);
+  for (let x = -1.2; x < -0.95; x += 0.1) w(x);
+  for (let x = 0; x < 4.05; x += 0.1) w(x);
+  const n = reloaded(s);
+  const w2 = walker5(n, t + 60000);
+  const sc = w2(4.6);                                     // rolled 60 cm on (from 4.0 m) while the page was blank
+  assert.equal(sc.phase, "back");
+  assert.equal(sc.paint, false);
+  assert.match(sc.say, /Back up 60 cm/);
+  assert.equal(w2(4.0).paint, true);
+});
+
+test("reload in the pegs: same step, pegs already in stay in", () => {
+  const s = new G.Session({steps: L.rugbyUnion(), setup: L.defaultSetup(), auto: true});
+  let t = setUp(s, 0, 0);
+  toLine(s, "Dead-ball pegs, near end");
+  for (let i = 0; i < 12; i++) { s.feed(gga(at(70.01, -10, 0), 4), t); s.screen(t); t += 100; }
+  assert.ok(s.marked[s.index + ".1"]);
+  const n = reloaded(s);
+  assert.equal(n.index, s.index);
+  assert.ok(n.marked[n.index + ".1"]);
+  n.feed(gga(at(70.01, -10, 0), 4), t);
+  assert.deepEqual(n.screen(t).target, [0, -10]);         // goes on to E, not back to F
+  assert.equal(n.progress().along, null);
+});
